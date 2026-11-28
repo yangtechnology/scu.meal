@@ -1336,7 +1336,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.18`;
+    script.src = `${base}merchant.js?v=26.19`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -1468,6 +1468,9 @@ var state = {
 
   // 店家全螢幕 POS 四大主導覽：'pos' | 'kds' | 'analytics' | 'settings'
   storeTabMode: 'pos',
+  merchantForceDesktopMode: localStorage.getItem('mealflow_merchant_force_desktop') === '1',
+  posQuickSoldOutMode: false,
+  posToolsMenuOpen: false,
   xpMode: false,
   xp2Mode: false,
   xpModeExited: false,
@@ -3924,10 +3927,78 @@ function ensureXpExitButton() {
   document.body.appendChild(btn);
 }
 
+function isMerchantMobileCompactMode() {
+  return Boolean(
+    state.routeMode === 'store' &&
+    typeof window !== 'undefined' &&
+    window.innerWidth <= 768 &&
+    !state.xpMode &&
+    !state.xp2Mode &&
+    !state.merchantForceDesktopMode
+  );
+}
+
+function setMerchantForceDesktopMode(forceDesktop) {
+  state.merchantForceDesktopMode = Boolean(forceDesktop);
+  try {
+    localStorage.setItem('mealflow_merchant_force_desktop', state.merchantForceDesktopMode ? '1' : '0');
+  } catch (e) {}
+  if (!state.merchantForceDesktopMode && isMerchantMobileCompactMode() && state.storeTabMode === 'pos') {
+    state.storeTabMode = 'kds';
+  }
+  updateBodyScrollLock();
+  if (state.routeMode === 'store') {
+    ['pos', 'kds', 'analytics', 'settings'].forEach(m => {
+      document.getElementById(`railBtn-${m}`)?.classList.toggle('active', m === state.storeTabMode);
+      const panel = document.getElementById(`storePanel-${m}`);
+      if (panel) panel.style.display = (m === state.storeTabMode) ? 'block' : 'none';
+    });
+  }
+  if (typeof renderMerchantView === 'function' && state.routeMode === 'store') {
+    renderMerchantView();
+  }
+  if (typeof showToast === 'function') {
+    showToast(state.merchantForceDesktopMode
+      ? t('已切換為完整電腦／收銀版', 'Switched to Full Desktop / POS Mode')
+      : t('已切回手機精簡管理版', 'Switched to Mobile Compact Mode'));
+  }
+}
+
+function enterXp2ClassicMode() {
+  if (state.routeMode !== 'store') return;
+  state.xp2Mode = true;
+  state.xpMode = false;
+  state.xpModeExited = false;
+  state.storeTabMode = 'pos';
+  state.posToolsMenuOpen = false;
+  state.posQuickSoldOutMode = false;
+  try { localStorage.setItem('mealflow_pos_layout_pref', 'xp2'); } catch (e) {}
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.remove('xp-mode', 'merchant-mobile-compact');
+    document.body.classList.add('xp2-mode');
+  }
+  updateBodyScrollLock();
+  ['pos', 'kds', 'analytics', 'settings'].forEach(m => {
+    document.getElementById(`railBtn-${m}`)?.classList.toggle('active', m === 'pos');
+    const panel = document.getElementById(`storePanel-${m}`);
+    if (panel) panel.style.display = (m === 'pos') ? 'block' : 'none';
+  });
+  const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
+  if (state.isMerchantUnlocked && store && typeof renderXp2ClassicPosPanel === 'function') {
+    renderXp2ClassicPosPanel(store);
+  } else if (typeof renderMerchantView === 'function') {
+    renderMerchantView();
+  }
+  if (typeof showToast === 'function') {
+    showToast(t('已切換為極速方格收銀（傳統 POS 版）', 'Switched to Classic Grid POS Mode'));
+  }
+}
+
 function exitXpMode() {
   state.xpMode = false;
   state.xp2Mode = false;
   state.xpModeExited = true;
+  try { localStorage.setItem('mealflow_pos_layout_pref', 'modern'); } catch (e) {}
   if (window._xp2ClockTimer) {
     try { clearInterval(window._xp2ClockTimer); } catch (e) {}
     window._xp2ClockTimer = null;
@@ -3938,6 +4009,13 @@ function exitXpMode() {
     document.body.classList.remove('xp2-mode');
   }
   updateBodyScrollLock();
+  if (state.routeMode === 'store') {
+    ['pos', 'kds', 'analytics', 'settings'].forEach(m => {
+      document.getElementById(`railBtn-${m}`)?.classList.toggle('active', m === state.storeTabMode);
+      const panel = document.getElementById(`storePanel-${m}`);
+      if (panel) panel.style.display = (m === state.storeTabMode) ? 'block' : 'none';
+    });
+  }
   if (typeof renderMerchantView === 'function' && state.routeMode === 'store') {
     renderMerchantView();
   }
@@ -4001,9 +4079,19 @@ function detectRouteFromUrl() {
     state.routeMode = 'portal';
   }
 
-  // XP 專屬純 POS 滿版模式：?xp=1（既有精簡滿版）與 ?xp=2（傳統 POS 復刻模式）
+  // XP 專屬純 POS 滿版模式：?xp=1（既有精簡滿版）與 ?xp=2（傳統 POS 復刻模式），以及電腦／橫向平板自動尊重偏好
   const xpVer = getXpUrlVersion();
-  if (state.routeMode === 'store' && xpVer === '2' && !state.xpModeExited) {
+  const savedLayoutPref = (typeof localStorage !== 'undefined' ? localStorage.getItem('mealflow_pos_layout_pref') : '') || '';
+  const shouldAutoXp2ByPref = Boolean(
+    state.routeMode === 'store' &&
+    !xpVer &&
+    !state.xpModeExited &&
+    typeof window !== 'undefined' &&
+    window.innerWidth > 768 &&
+    savedLayoutPref === 'xp2' &&
+    (!tabParam || tabParam === 'pos')
+  );
+  if (state.routeMode === 'store' && (xpVer === '2' || shouldAutoXp2ByPref) && !state.xpModeExited) {
     state.xpMode = false;
     state.xp2Mode = true;
     state.storeTabMode = 'pos';
@@ -4027,6 +4115,11 @@ function detectRouteFromUrl() {
       document.body.classList.remove('xp-mode');
       document.body.classList.remove('xp2-mode');
     }
+  }
+
+  // 手機直螢幕店家端精簡管理模式：預設進入訂單 (kds)，隱藏點餐 (pos)
+  if (state.routeMode === 'store' && isMerchantMobileCompactMode() && state.storeTabMode === 'pos') {
+    state.storeTabMode = 'kds';
   }
 }
 
@@ -4258,8 +4351,19 @@ function syncStickyHeaderOffset() {
     document.documentElement.style.setProperty('--app-header-h', `${h}px`);
   } catch (e) {}
 }
+let _lastMerchantMobileCompactFlag = null;
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('resize', syncStickyHeaderOffset);
+  window.addEventListener('resize', () => {
+    syncStickyHeaderOffset();
+    if (state.routeMode === 'store') {
+      const nextCompact = isMerchantMobileCompactMode();
+      if (_lastMerchantMobileCompactFlag !== null && _lastMerchantMobileCompactFlag !== nextCompact) {
+        updateBodyScrollLock();
+        if (typeof renderMerchantView === 'function') renderMerchantView();
+      }
+      _lastMerchantMobileCompactFlag = nextCompact;
+    }
+  });
 }
 
 function isUserEditingFormInput() {
@@ -5082,13 +5186,25 @@ function applyPosFontSizeClass() {
 
 function updateBodyScrollLock() {
   document.body.classList.remove('store-fullscreen');
+  const isMobileCompact = isMerchantMobileCompactMode();
+  if (isMobileCompact && state.storeTabMode === 'pos') {
+    state.storeTabMode = 'kds';
+    ['pos', 'kds', 'analytics', 'settings'].forEach(m => {
+      document.getElementById(`railBtn-${m}`)?.classList.toggle('active', m === 'kds');
+      const panel = document.getElementById(`storePanel-${m}`);
+      if (panel) panel.style.display = (m === 'kds') ? 'block' : 'none';
+    });
+  }
   document.body.classList.toggle('store-mode-active', state.routeMode === 'store' || state.routeMode === 'board');
-  document.body.classList.toggle('pos-no-scroll', state.routeMode === 'store' && state.isMerchantUnlocked && state.storeTabMode === 'pos');
+  document.body.classList.toggle('merchant-mobile-compact', isMobileCompact);
+  document.body.classList.toggle('merchant-unlocked', Boolean(state.routeMode === 'store' && state.isMerchantUnlocked));
+  document.body.classList.toggle('pos-no-scroll', state.routeMode === 'store' && state.isMerchantUnlocked && state.storeTabMode === 'pos' && !isMobileCompact);
   const isXpActive = Boolean(state.xpMode && state.routeMode === 'store');
   const isXp2Active = Boolean(state.xp2Mode && state.routeMode === 'store');
   document.body.classList.toggle('xp-mode', isXpActive);
   document.body.classList.toggle('xp2-mode', isXp2Active);
   if (isXpActive) ensureXpExitButton();
+  _lastMerchantMobileCompactFlag = isMobileCompact;
   applyPosFontSizeClass();
 }
 

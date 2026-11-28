@@ -5121,6 +5121,575 @@ html.pos-font-xlarge .modal-card {
   }
 }
 
+/* ==================== v26.19 店家端手機精簡管理模式 & 電腦/平板 POS 高密度去雜訊 ==================== */
+
+/* 1. 手機直螢幕店家端精簡管理模式 (width <= 768px) */
+body.merchant-mobile-compact .app-header {
+  padding: 8px 12px;
+}
+
+body.merchant-mobile-compact .app-header .role-badge,
+body.merchant-mobile-compact .app-header .sync-status,
+body.merchant-mobile-compact .app-header .brand-logo-sub,
+body.merchant-mobile-compact .app-header .header-lang-wrap {
+  display: none !important;
+}
+
+body.merchant-mobile-compact.merchant-unlocked .app-header .brand-title-group {
+  display: none !important;
+}
+
+body.merchant-mobile-compact.merchant-unlocked .app-header .header-inner {
+  width: 100%;
+  gap: 8px;
+}
+
+body.merchant-mobile-compact.merchant-unlocked .app-header .header-inner > div:last-child {
+  width: 100%;
+  flex: 1;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #headerStoreControls {
+  width: 100%;
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #headerStoreControls .filter-chip,
+body.merchant-mobile-compact.merchant-unlocked #headerStoreControls .btn-danger-soft,
+body.merchant-mobile-compact.merchant-unlocked #headerStoreControls #headerPickupBoardBtn {
+  display: none !important;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #storeTerminalNameplate {
+  order: 1;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.96rem;
+  font-weight: 900;
+  padding: 4px 2px;
+  background: transparent;
+  border: none;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #storeTerminalNameplate:has(.dev-role-badge) {
+  display: none !important;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #storeTopSwitcher {
+  order: 1;
+  flex: 1;
+  min-width: 0 !important;
+  max-width: 100%;
+  padding: 6px 10px !important;
+  font-size: 0.86rem !important;
+}
+
+body.merchant-mobile-compact.merchant-unlocked #headerStoreOpenToggleBtn {
+  order: 2;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+body.merchant-mobile-compact .container,
+body.merchant-mobile-compact .page-container {
+  padding: 8px 10px 0 !important;
+}
+
+body.merchant-mobile-compact .store-shell-layout,
+body.merchant-mobile-compact .store-workspace-shell {
+  grid-template-columns: 1fr !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+  gap: 0 !important;
+}
+
+body.merchant-mobile-compact #railBtn-pos {
+  display: none !important;
+}
+
+body.merchant-mobile-compact .store-left-rail {
+  position: fixed !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 95;
+  width: 100% !important;
+  height: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+  border-radius: 16px 16px 0 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
+  background: rgba(255, 255, 255, 0.98) !important;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.09) !important;
+  flex-direction: row !important;
+  justify-content: space-around !important;
+  align-items: center !important;
+  gap: 8px !important;
+  overflow: visible !important;
+}
+
+body.merchant-mobile-compact .store-rail-btn,
+body.merchant-mobile-compact .rail-nav-btn {
+  flex: 1 !important;
+  width: auto !important;
+  height: 50px !important;
+  border-radius: 12px !important;
+  font-size: 0.8rem !important;
+  gap: 2px !important;
+}
+
+body.merchant-mobile-compact .store-rail-btn .tab-badge,
+body.merchant-mobile-compact .rail-nav-btn .rail-badge {
+  top: 4px;
+  right: calc(50% - 26px);
+}
+
+body.merchant-mobile-compact #storePanel-kds,
+body.merchant-mobile-compact #storePanel-analytics,
+body.merchant-mobile-compact #storePanel-settings {
+  padding-right: 0 !important;
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 手機版 KDS 收合抽屜 */
+.kds-mobile-tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.kds-mobile-accordion {
+  background: #F8FAFC;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.kds-mobile-accordion > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 850;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.kds-mobile-accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+.kds-mobile-accordion > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #64748B;
+  border-bottom: 2px solid #64748B;
+  transform: rotate(45deg);
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+
+.kds-mobile-accordion[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+.kds-mobile-acc-meta {
+  font-size: 0.72rem;
+  font-weight: 750;
+  color: var(--text-secondary);
+  margin-left: auto;
+  margin-right: 4px;
+}
+
+.kds-mobile-acc-body {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: #FFFFFF;
+}
+
+.kds-mobile-acc-body .kds-batch-summary-bar {
+  margin: 0;
+}
+
+.kds-mobile-acc-body .kds-verify-bar {
+  margin: 0;
+  border: none;
+  padding: 0;
+  background: transparent;
+}
+
+/* 手機版設定頁頂部「常用店務快捷鍵」白卡 */
+.mobile-quick-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mobile-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: #F8FAFC;
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.mobile-quick-btn:active {
+  background: #E2E8F0;
+}
+
+.mobile-quick-btn.danger {
+  border-color: #FECACA;
+  background: #FEF2F2;
+  color: #DC2626;
+}
+
+/* 2. 電腦／平板一般版 POS 單列工具條與收銀工具彈出選單 */
+.pos-top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.pos-cat-strip-inline {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0 !important;
+  margin-bottom: 0 !important;
+  border-bottom: none !important;
+}
+
+.pos-cat-pill-lg {
+  height: 38px !important;
+  padding: 0 16px !important;
+  font-size: 0.88rem !important;
+  font-weight: 900 !important;
+}
+
+.pos-top-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pos-tool-btn {
+  position: relative;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: #F8FAFC;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 850;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.pos-tool-btn:hover {
+  border-color: #94A3B8;
+  background: #F1F5F9;
+}
+
+.pos-tool-btn.is-soldout-active {
+  background: #EA580C;
+  border-color: #EA580C;
+  color: #FFFFFF;
+}
+
+.pos-tool-btn.pos-tool-xp2 {
+  background: #0F172A;
+  border-color: #0F172A;
+  color: #FFFFFF;
+}
+
+.pos-tool-btn.pos-tool-xp2:hover {
+  background: #1E293B;
+}
+
+.pos-tool-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #EF4444;
+  color: #FFFFFF;
+  font-size: 0.7rem;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.pos-tool-badge.mult {
+  background: #EA580C;
+}
+
+.pos-tools-menu-wrap {
+  position: relative;
+}
+
+.pos-tools-dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 120;
+  width: 230px;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  padding: 10px;
+}
+
+.pos-tools-dropdown.open {
+  display: block;
+}
+
+.pos-tools-section {
+  margin-bottom: 8px;
+}
+
+.pos-tools-label {
+  font-size: 0.72rem;
+  font-weight: 850;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
+.pos-tools-seg-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 4px;
+}
+
+.pos-tools-seg-btn {
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #F8FAFC;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.pos-tools-seg-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #FFFFFF;
+}
+
+.pos-tools-divider {
+  border-top: 1px solid var(--border);
+  margin: 8px 0;
+}
+
+.pos-tools-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pos-tools-item:hover {
+  background: #F1F5F9;
+}
+
+.pos-tools-item-meta {
+  font-size: 0.74rem;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  color: var(--text-secondary);
+}
+
+.pos-tools-item-meta.ok {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.pos-soldout-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #FFF7ED;
+  border: 1.5px solid #F97316;
+  color: #C2410C;
+  padding: 6px 12px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  font-size: 0.8rem;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.pos-soldout-banner button {
+  border: none;
+  background: #EA580C;
+  color: #FFFFFF;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+/* 高密度極簡餐點方格（桌機／橫向平板一排 4～5 格） */
+.pos-dish-grid-dense {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
+  grid-auto-rows: minmax(70px, auto) !important;
+  gap: 8px !important;
+}
+
+@media (min-width: 1280px) {
+  .pos-dish-grid-dense {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (min-width: 960px) and (max-width: 1279px) {
+  .pos-dish-grid-dense {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+
+.pos-dish-grid-dense.is-soldout-mode {
+  border: 2px solid #F97316;
+  background: #FFF7ED;
+  border-radius: 12px;
+  padding: 8px;
+}
+
+.pos-dish-tile.is-dense-tile {
+  padding: 8px 10px;
+  border-radius: 11px;
+  gap: 5px;
+  min-height: 70px;
+  justify-content: space-between;
+}
+
+.pos-dish-grid-dense.is-soldout-mode .pos-dish-tile.is-dense-tile {
+  border-color: #FDBA74;
+}
+
+.pos-dish-grid-dense.is-soldout-mode .pos-dish-tile.is-dense-tile.sold-out {
+  border-color: #EF4444;
+  background: #FEF2F2;
+  opacity: 0.92;
+  cursor: pointer;
+}
+
+.pos-dish-tile.is-dense-tile .pos-tile-name {
+  margin-top: 0;
+  font-size: 0.96rem;
+  font-weight: 900;
+  line-height: 1.25;
+  -webkit-line-clamp: 2;
+}
+
+.pos-dish-tile.is-dense-tile .pos-tile-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pos-dish-tile.is-dense-tile .pos-tile-price {
+  font-size: 1.02rem;
+  font-weight: 950;
+  color: var(--brand-dark);
+}
+
+.pos-tile-status-tag {
+  font-size: 0.68rem;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pos-tile-status-tag.limit {
+  background: #FEF2F2;
+  color: #DC2626;
+}
+
+.pos-tile-status-tag.soldout {
+  background: #FEE2E2;
+  color: #B91C1C;
+}
+
+.pos-tile-status-tag.mult {
+  background: #EA580C;
+  color: #FFFFFF;
+}
+
+html.pos-font-large .pos-dish-tile.is-dense-tile .pos-tile-name {
+  font-size: 1.06rem;
+}
+
+html.pos-font-xlarge .pos-dish-tile.is-dense-tile .pos-tile-name {
+  font-size: 1.16rem;
+}
+
+@media (max-width: 768px) {
+  .pos-top-strip {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pos-top-tools {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* ============================================================================
  * XP 專屬純 POS 滿版模式 (?xp=1) — 嚴格相容舊版 Chrome，無 inset/dvh/svh/CSS變數
  * ============================================================================ */

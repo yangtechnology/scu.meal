@@ -876,13 +876,20 @@ function renderMerchantView() {
     }
   }
 
+  const isMobileCompact = typeof isMerchantMobileCompactMode === 'function' && isMerchantMobileCompactMode();
   const openToggleBtn = document.getElementById('headerStoreOpenToggleBtn');
   if (openToggleBtn) {
     const isOpen = store.isOpen !== false;
     openToggleBtn.className = 'store-status-toggle ' + (isOpen ? '' : 'closed');
-    openToggleBtn.innerHTML = isOpen
-      ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('營業中 (點此切換)', 'Open (Tap to Pause)', '営業中 (切替)', '영업 중 (전환)')}`
-      : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停營業 (點此恢復)', 'Paused (Tap to Open)', '準備中 (再開)', '휴식 중 (재개)')}`;
+    if (isMobileCompact) {
+      openToggleBtn.innerHTML = isOpen
+        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('營業中', 'Open', '営業中', '영업 중')}`
+        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停營業', 'Paused', '休止中', '중지됨')}`;
+    } else {
+      openToggleBtn.innerHTML = isOpen
+        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('營業中 (點此切換)', 'Open (Tap to Pause)', '営業中 (切替)', '영업 중 (전환)')}`
+        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停營業 (點此恢復)', 'Paused (Tap to Open)', '準備中 (再開)', '휴식 중 (재개)')}`;
+    }
   }
 
   updateMerchantHeaderBadgesOnly();
@@ -3465,6 +3472,53 @@ function renderPosCashNumpadModal() {
   if (state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(document.getElementById('posCashNumpadModal'));
 }
 
+function togglePosQuickSoldOutMode() {
+  state.posQuickSoldOutMode = !state.posQuickSoldOutMode;
+  state.posToolsMenuOpen = false;
+  const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
+  if (store) renderPosCashierPanel(store);
+}
+
+function closePosToolsMenu() {
+  if (!state.posToolsMenuOpen) return;
+  state.posToolsMenuOpen = false;
+  const pop = document.getElementById('posToolsDropdown');
+  if (pop) pop.classList.remove('open');
+}
+
+function togglePosToolsMenu(evt) {
+  if (evt) evt.stopPropagation();
+  state.posToolsMenuOpen = !state.posToolsMenuOpen;
+  const pop = document.getElementById('posToolsDropdown');
+  if (pop) {
+    pop.classList.toggle('open', state.posToolsMenuOpen);
+  }
+}
+
+if (typeof document !== 'undefined' && !window._mfPosToolsOutsideClickBound) {
+  window._mfPosToolsOutsideClickBound = true;
+  document.addEventListener('click', (e) => {
+    if (!state.posToolsMenuOpen) return;
+    const wrap = document.getElementById('posToolsMenuWrap');
+    if (wrap && !wrap.contains(e.target)) {
+      closePosToolsMenu();
+    }
+  });
+}
+
+async function handlePosTileClick(menuId, fullIdx, evt) {
+  if (state.posQuickSoldOutMode) {
+    if (evt) evt.stopPropagation();
+    const store = state.stores.find(s => s.id === state.merchantStoreId);
+    if (!store || fullIdx < 0 || !store.menus[fullIdx]) return;
+    const item = store.menus[fullIdx];
+    const nextSoldOut = !Boolean(item.soldOut);
+    await applyMenuSoldOutChange(fullIdx, nextSoldOut, nextSoldOut ? 'TODAY' : 'NONE');
+    return;
+  }
+  handleMenuItemClick(menuId, true);
+}
+
 function renderPosCashierPanel(store) {
   const panel = document.getElementById('storePanel-pos');
   if (!panel) return;
@@ -3495,9 +3549,13 @@ function renderPosCashierPanel(store) {
       state.posSelectedCategory = categories[1];
     }
   }
+  // 特定分類嚴格維持固定格位順序（不因售罄移動，方便店員建立肌肉記憶）
   const filteredMenus = state.posSelectedCategory === '全部'
     ? menus
-    : menus.filter(m => (m.category || '主廚推薦') === state.posSelectedCategory);
+    : menus
+      .filter(m => (m.category || '主廚推薦') === state.posSelectedCategory)
+      .slice()
+      .sort(typeof compareMenuItemsByPrice === 'function' ? compareMenuItemsByPrice : ((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0)));
   const sharedXpCategoryOpts = (state.xpMode && isXpInlineModCategory(state.posSelectedCategory))
     ? getSharedCategoryOptionsForXp(filteredMenus)
     : {};
@@ -3505,6 +3563,7 @@ function renderPosCashierPanel(store) {
   const isXpFried3Col = state.xpMode && !isXpSplitInlineMod && String(state.posSelectedCategory || '').includes('酥炸');
   const activeXpInlineTargetIdx = isXpSplitInlineMod ? getXpInlineModTargetIndex(state.posSelectedCategory) : -1;
   const activeMult = Math.max(1, Number(state.posQtyMultiplier) || 1);
+  const isQuickSoldOut = !state.xpMode && Boolean(state.posQuickSoldOutMode);
 
   const { storeCutleryPrice, subtotal, cutleryFee, takeoutFee, comboDiscount, comboAppliedRules, discount, percentDiscount, manualDiscount, serviceFee, finalTotal } = calcCurrentPosTotals(store);
   const totalDiscountSum = discount + percentDiscount + manualDiscount;
@@ -3559,47 +3618,109 @@ function renderPosCashierPanel(store) {
           </div>
         ` : ''}
 
-        <!-- A4: 操作工具列獨立成列，徹底杜絕分類標籤被擠壓拉長變巨型橢圓！ -->
-        <div class="pos-action-bar">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <div class="pos-mult-bar" title="${t('點選份數乘數後再點菜，一次加入多份', 'Tap multiplier then tap dish')}">
-              ${[1, 2, 3, 5].map(n => `
-                <button type="button" class="pos-mult-btn ${activeMult === n ? 'active' : ''}" onclick="setPosQtyMultiplier(${n})">×${n}</button>
-              `).join('')}
+        ${state.xpMode ? `
+          <div class="pos-action-bar">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <div class="pos-mult-bar" title="${t('點選份數乘數後再點菜，一次加入多份', 'Tap multiplier then tap dish')}">
+                ${[1, 2, 3, 5].map(n => `
+                  <button type="button" class="pos-mult-btn ${activeMult === n ? 'active' : ''}" onclick="setPosQtyMultiplier(${n})">×${n}</button>
+                `).join('')}
+              </div>
+              <div class="pos-font-bar">
+                ${[
+                  ['normal', t('標準', 'Std', '標準', '기본')],
+                  ['large', t('大字', 'Large', '大', '크게')],
+                  ['xlarge', t('特大', 'XL', '特大', '특대')]
+                ].map(([sz, lbl]) => `
+                  <button type="button" class="pos-font-btn ${(state.posFontSize || 'normal') === sz ? 'active' : ''}" onclick="setPosFontSize('${sz}')">${lbl}</button>
+                `).join('')}
+              </div>
             </div>
-            <div class="pos-font-bar" title="${t('調整 POS 點餐畫面字體大小（會記住此平板設定）', 'Adjust POS text size (saved on this device)')}">
-              ${[
-                ['normal', t('標準', 'Std', '標準', '기본')],
-                ['large', t('大字', 'Large', '大', '크게')],
-                ['xlarge', t('特大', 'XL', '特大', '특대')]
-              ].map(([sz, lbl]) => `
-                <button type="button" class="pos-font-btn ${(state.posFontSize || 'normal') === sz ? 'active' : ''}" onclick="setPosFontSize('${sz}')">${lbl}</button>
-              `).join('')}
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <button type="button" class="pos-cat-pill" style="background:#EFF6FF; color:#1D4ED8; border-color:#93C5FD;" onclick="triggerHardwareCashDrawerKick()">${t('開錢箱', 'Drawer')}</button>
+              <button type="button" class="pos-cat-pill" style="background:${heldCount > 0 ? '#FEF3C7' : '#F8FAFC'}; color:${heldCount > 0 ? '#B45309' : '#475569'}; border-color:${heldCount > 0 ? '#F59E0B' : '#CBD5E1'};" onclick="openPosHeldOrdersModal()">${t('掛單', 'Hold')} (${heldCount})</button>
+              <button type="button" class="pos-cat-pill" style="background:${openedShiftInfo ? '#ECFDF5' : '#FFF7ED'}; color:${openedShiftInfo ? '#065F46' : '#C2410C'}; border-color:${openedShiftInfo ? '#10B981' : '#FB923C'};" onclick="promptOpenShiftFloatModal()">${openedShiftInfo ? `${t('已開班', 'Open')}($${openedShiftInfo.openingFloat})` : t('開班點鈔', 'Open Shift')}</button>
+              <button type="button" class="pos-cat-pill" style="background:#0F172A; color:#FFFFFF; border-color:#0F172A;" onclick="openShiftZReportModal()">${t('交班日結', 'Z-Report')}</button>
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-            <button type="button" class="pos-cat-pill" style="background:#EFF6FF; color:#1D4ED8; border-color:#93C5FD;" onclick="triggerHardwareCashDrawerKick()" title="${t('送出 ESC/POS 開錢箱指令', 'Open cash drawer')}">
- ${t('開錢箱', 'Drawer', 'ドロアー', '서랍열기')}
-            </button>
-            <button type="button" class="pos-cat-pill" style="background:${heldCount > 0 ? '#FEF3C7' : '#F8FAFC'}; color:${heldCount > 0 ? '#B45309' : '#475569'}; border-color:${heldCount > 0 ? '#F59E0B' : '#CBD5E1'};" onclick="openPosHeldOrdersModal()">
- ${t('掛單', 'Hold', '保留', '보류')} (${heldCount})
-            </button>
-            <button type="button" class="pos-cat-pill" style="background:${openedShiftInfo ? '#ECFDF5' : '#FFF7ED'}; color:${openedShiftInfo ? '#065F46' : '#C2410C'}; border-color:${openedShiftInfo ? '#10B981' : '#FB923C'};" onclick="promptOpenShiftFloatModal()">
-              ${openedShiftInfo ? `${t('已開班', 'Open', '開局済', '개시')}($${openedShiftInfo.openingFloat})` : `${t('開班點鈔', 'Open Shift', '開局準備金', '개시 시재')}`}
-            </button>
-            <button type="button" class="pos-cat-pill" style="background:#0F172A; color:#FFFFFF; border-color:#0F172A;" onclick="openShiftZReportModal()">
- ${t('交班日結', 'Z-Report', 'レジ締め', '마감 정산')}
-            </button>
-          </div>
-        </div>
 
-        <div class="pos-cat-strip">
-          ${categories.map(cat => `
-            <button type="button" class="pos-cat-pill ${state.posSelectedCategory === cat ? 'active' : ''}" onclick="selectPosCategory(${escapeJsAttr(cat)})">
-              ${escapeHtml(trTerm(cat))}
-            </button>
-          `).join('')}
-        </div>
+          <div class="pos-cat-strip">
+            ${categories.map(cat => `
+              <button type="button" class="pos-cat-pill ${state.posSelectedCategory === cat ? 'active' : ''}" onclick="selectPosCategory(${escapeJsAttr(cat)})">
+                ${escapeHtml(trTerm(cat))}
+              </button>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="pos-top-strip">
+            <div class="pos-cat-strip pos-cat-strip-inline">
+              ${categories.map(cat => `
+                <button type="button" class="pos-cat-pill pos-cat-pill-lg ${state.posSelectedCategory === cat ? 'active' : ''}" onclick="selectPosCategory(${escapeJsAttr(cat)})">
+                  ${escapeHtml(trTerm(cat))}
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="pos-top-tools">
+              <button type="button" class="pos-tool-btn ${isQuickSoldOut ? 'is-soldout-active' : ''}" onclick="togglePosQuickSoldOutMode()">
+                ${isQuickSoldOut ? t('完成', 'Done', '完了', '완료') : t('設售罄', 'Sold Out', '品切設定', '품절 설정')}
+              </button>
+              <button type="button" class="pos-tool-btn pos-tool-xp2" onclick="enterXp2ClassicMode()" title="${t('切換為極速方格收銀（傳統 POS 版）', 'Switch to Classic Grid POS')}">
+                ${t('極速方格', 'Fast Grid', '高速グリッド', '빠른 그리드')}
+              </button>
+              <div class="pos-tools-menu-wrap" id="posToolsMenuWrap">
+                <button type="button" class="pos-tool-btn pos-tool-more" onclick="togglePosToolsMenu(event)">
+                  <span>${t('收銀工具 ▾', 'Tools ▾', 'ツール ▾', '도구 ▾')}</span>
+                  ${activeMult > 1 ? `<span class="pos-tool-badge mult">×${activeMult}</span>` : ''}
+                  ${heldCount > 0 ? `<span class="pos-tool-badge">${heldCount}</span>` : ''}
+                </button>
+                <div class="pos-tools-dropdown ${state.posToolsMenuOpen ? 'open' : ''}" id="posToolsDropdown" onclick="event.stopPropagation()">
+                  <div class="pos-tools-section">
+                    <div class="pos-tools-label">${t('點餐份數乘數', 'Qty Multiplier')}</div>
+                    <div class="pos-tools-seg-row">
+                      ${[1, 2, 3, 5].map(n => `
+                        <button type="button" class="pos-tools-seg-btn ${activeMult === n ? 'active' : ''}" onclick="setPosQtyMultiplier(${n}); closePosToolsMenu();">×${n}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <div class="pos-tools-section">
+                    <div class="pos-tools-label">${t('字體大小', 'Text Size')}</div>
+                    <div class="pos-tools-seg-row">
+                      ${[
+                        ['normal', t('標準', 'Std')],
+                        ['large', t('大字', 'Large')],
+                        ['xlarge', t('特大', 'XL')]
+                      ].map(([sz, lbl]) => `
+                        <button type="button" class="pos-tools-seg-btn ${(state.posFontSize || 'normal') === sz ? 'active' : ''}" onclick="setPosFontSize('${sz}'); closePosToolsMenu();">${lbl}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <div class="pos-tools-divider"></div>
+                  <button type="button" class="pos-tools-item" onclick="closePosToolsMenu(); openPosHeldOrdersModal();">
+                    <span>${t('掛單管理', 'Held Orders')}</span>
+                    <span class="pos-tools-item-meta">${heldCount}</span>
+                  </button>
+                  <button type="button" class="pos-tools-item" onclick="closePosToolsMenu(); triggerHardwareCashDrawerKick();">
+                    <span>${t('開錢箱', 'Open Cash Drawer')}</span>
+                  </button>
+                  <button type="button" class="pos-tools-item" onclick="closePosToolsMenu(); promptOpenShiftFloatModal();">
+                    <span>${t('開班點鈔', 'Open Shift Float')}</span>
+                    ${openedShiftInfo ? `<span class="pos-tools-item-meta ok">$${openedShiftInfo.openingFloat}</span>` : ''}
+                  </button>
+                  <button type="button" class="pos-tools-item" onclick="closePosToolsMenu(); openShiftZReportModal();">
+                    <span>${t('交班日結', 'Shift Z-Report')}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          ${isQuickSoldOut ? `
+            <div class="pos-soldout-banner">
+              <span>${t('售罄設定中：點擊任一餐點直接切換售罄／上架', 'Sold-Out Mode: tap any item to toggle availability')}</span>
+              <button type="button" onclick="togglePosQuickSoldOutMode()">${t('完成', 'Done')}</button>
+            </div>
+          ` : ''}
+        `}
 
         ${isXpSplitInlineMod ? `
           <div class="xp-pos-split-body">
@@ -3615,8 +3736,8 @@ function renderPosCashierPanel(store) {
                     <div>
                       <div class="pos-tile-meta-row" style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
                         <span class="pos-tile-cat">${escapeHtml(trTerm(m.category || '主廚推薦'))}${hasDailyLimit && !isSoldOut ? ` · ${t(`剩${m.remainingToday}`, `${m.remainingToday} left`)}` : ''}</span>
-                        <button type="button" class="pos-tile-soldout-btn" onclick="toggleMenuItemSoldOut(${fullIdx}, event)" style="border:none; background:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#FEE2E2' : '#FEF3C7') : '#F1F5F9'}; color:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#DC2626' : '#B45309') : '#475569'}; font-size:0.66rem; font-weight:900; padding:2px 6px; border-radius:6px;" title="${t('切換售罄或上架', 'Toggle Sold Out')}">
-                          ${isSoldOut ? (m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out', '長期切', '장기품절') : t('本日售完', 'Today Out', '本日売切', '오늘품절')) : (hasOpts ? t('客製', 'Opts', '選択', '옵션') : t('售罄', 'Out', '売切', '품절'))}
+                        <button type="button" class="pos-tile-soldout-btn" onclick="toggleMenuItemSoldOut(${fullIdx}, event)" style="border:none; background:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#FEE2E2' : '#FEF3C7') : '#F1F5F9'}; color:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#DC2626' : '#B45309') : '#475569'}; font-size:0.66rem; font-weight:900; padding:2px 6px; border-radius:6px;">
+                          ${isSoldOut ? (m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out') : t('本日售完', 'Today Out')) : (hasOpts ? t('客製', 'Opts') : t('售罄', 'Out'))}
                         </button>
                       </div>
                       <div class="pos-tile-name" data-dish-name="1">${escapeHtml(trDishName(m))}</div>
@@ -3631,7 +3752,7 @@ function renderPosCashierPanel(store) {
             </div>
             ${renderXpInlineModPanelHtml(store, state.posSelectedCategory, sharedXpCategoryOpts)}
           </div>
-        ` : `
+        ` : (state.xpMode ? `
           <div class="pos-dish-grid ${isXpFried3Col ? 'xp-grid-3col' : ''}">
             ${filteredMenus.map(m => {
               const fullIdx = (store.menus || []).findIndex(x => String(x.id) === String(m.id));
@@ -3644,8 +3765,8 @@ function renderPosCashierPanel(store) {
                   <div>
                     <div class="pos-tile-meta-row" style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
                       <span class="pos-tile-cat">${escapeHtml(trTerm(m.category || '主廚推薦'))}${hasDailyLimit && !isSoldOut ? ` · ${t(`剩${m.remainingToday}`, `${m.remainingToday} left`)}` : ''}</span>
-                      <button type="button" class="pos-tile-soldout-btn" onclick="toggleMenuItemSoldOut(${fullIdx}, event)" style="border:none; background:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#FEE2E2' : '#FEF3C7') : '#F1F5F9'}; color:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#DC2626' : '#B45309') : '#475569'}; font-size:0.66rem; font-weight:900; padding:2px 6px; border-radius:6px;" title="${t('切換售罄或上架', 'Toggle Sold Out')}">
-                        ${isSoldOut ? (m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out', '長期切', '장기품절') : t('本日售完', 'Today Out', '本日売切', '오늘품절')) : (hasOpts ? t('客製', 'Opts', '選択', '옵션') : t('售罄', 'Out', '売切', '품절'))}
+                      <button type="button" class="pos-tile-soldout-btn" onclick="toggleMenuItemSoldOut(${fullIdx}, event)" style="border:none; background:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#FEE2E2' : '#FEF3C7') : '#F1F5F9'}; color:${isSoldOut ? (m.soldOutType === 'PERMANENT' ? '#DC2626' : '#B45309') : '#475569'}; font-size:0.66rem; font-weight:900; padding:2px 6px; border-radius:6px;">
+                        ${isSoldOut ? (m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out') : t('本日售完', 'Today Out')) : (hasOpts ? t('客製', 'Opts') : t('售罄', 'Out'))}
                       </button>
                     </div>
                     <div class="pos-tile-name" data-dish-name="1">${escapeHtml(trDishName(m))}</div>
@@ -3658,7 +3779,29 @@ function renderPosCashierPanel(store) {
               `;
             }).join('')}
           </div>
-        `}
+        ` : `
+          <div class="pos-dish-grid pos-dish-grid-dense ${isQuickSoldOut ? 'is-soldout-mode' : ''}">
+            ${filteredMenus.map(m => {
+              const fullIdx = (store.menus || []).findIndex(x => String(x.id) === String(m.id));
+              const isSoldOut = Boolean(m.soldOut);
+              const hasDailyLimit = Number(m.dailyLimit) > 0 && m.remainingToday !== null && m.remainingToday !== undefined;
+              const tileAccent = m.tileColor ? `border-top:3px solid ${escapeHtml(m.tileColor)};` : '';
+              return `
+                <div class="pos-dish-tile is-dense-tile ${isSoldOut ? 'sold-out' : ''}" style="${tileAccent}" onclick="handlePosTileClick(${escapeJsAttr(m.id)}, ${fullIdx}, event)">
+                  <div class="pos-tile-name" data-dish-name="1">${escapeHtml(trDishName(m))}</div>
+                  <div class="pos-tile-bottom">
+                    <span class="pos-tile-price">$${m.price}</span>
+                    ${isSoldOut
+                      ? `<span class="pos-tile-status-tag soldout">${m.soldOutType === 'PERMANENT' ? t('缺貨', 'Out') : t('售完', 'Out')}</span>`
+                      : (hasDailyLimit
+                        ? `<span class="pos-tile-status-tag limit">${t(`剩${m.remainingToday}`, `${m.remainingToday}`)}</span>`
+                        : (activeMult > 1 && !isQuickSoldOut ? `<span class="pos-tile-status-tag mult">×${activeMult}</span>` : ''))}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `)}
       </div>
 
       <div class="pos-receipt-column">
@@ -6521,20 +6664,8 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
         `
         : ''));
 
-  panel.innerHTML = `
-    <div class="kds-panel-wrap">
-      ${unackCountForStore > 0 ? `
-        <div style="background:linear-gradient(90deg, #DC2626 0%, #EA580C 100%); color:#FFFFFF; padding:12px 16px; border-radius:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; box-shadow:0 6px 18px rgba(220,38,38,0.28); animation:pulse 1.5s infinite;">
-          <div style="display:flex; align-items:center; gap:10px; font-weight:900; font-size:0.95rem;">
-            <span style="font-size:1.2rem; display:inline-flex;">${typeof mfIcon === 'function' ? mfIcon('bell', 'mf-icon-lg') : ''}</span>
-            <span>${t(`新單提醒中：目前有 ${unackCountForStore} 筆新進訂單尚未確認`, `New Orders Alert: ${unackCountForStore} unacknowledged orders`, `新規注文通知中：未確認 ${unackCountForStore}件`, `신규 주문 알림: 미확인 주문 ${unackCountForStore}건`)}</span>
-          </div>
-          <button type="button" onclick="acknowledgeAllNewKdsOrders()" style="border:none; background:#FFFFFF; color:#DC2626; padding:8px 16px; border-radius:999px; font-weight:950; font-size:0.84rem; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.15);">
- ${t('我看到了，停止提醒', 'Acknowledge & Stop Alert', '確認しました', '확인함 (알림 중지)')}
-          </button>
-        </div>
-      ` : ''}
-
+  const isMobileCompact = typeof isMerchantMobileCompactMode === 'function' && isMerchantMobileCompactMode();
+  const kdsBatchSummaryHtml = `
       <div class="kds-batch-summary-bar">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; align-items:center; gap:8px;">
@@ -6566,8 +6697,9 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
           }).join('')}
         </div>
       </div>
+  `;
 
-      <div class="kds-toolbar">
+  const kdsVerifyBarHtml = `
         <div class="kds-verify-bar">
           <div style="display:flex; align-items:center; gap:8px;">
             <span style="font-size:0.82rem; font-weight:900; color:#312E81;">${t('櫃檯快速核銷取餐：', 'Quick Counter Pickup Verify:', '店頭スピード検収：', '카운터 빠른 픽업 확인:')}</span>
@@ -6580,6 +6712,43 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
             <button type="button" class="btn-tip-action" style="padding:6px 12px; font-size:0.8rem; background:#059669;" onclick="openCustomerPickupBoardModal()">${t('叫號看板', 'Call Board', '呼出ボード', '호출 전광판')}</button>
           </div>
         </div>
+  `;
+
+  const kdsStationSortHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:6px; border-top:1px dashed var(--border);">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <span style="font-size:0.76rem; font-weight:900; color:var(--text-secondary);">${t('廚房分站過濾：', 'Kitchen Station:', 'キッチン担当：', '주방 파트:')}</span>
+            <button type="button" class="pos-cat-pill ${stationFilter === 'ALL' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('ALL')">${t('全部站點', 'All Stations', '全ステーション', '전체 파트')}</button>
+            <button type="button" class="pos-cat-pill ${stationFilter === 'MAIN' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('MAIN')">${t('主食飯麵', 'Mains', '主食', '메인')}</button>
+            <button type="button" class="pos-cat-pill ${stationFilter === 'SIDE' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('SIDE')">${t('炸物小菜', 'Sides', 'サイド', '사이드')}</button>
+            <button type="button" class="pos-cat-pill ${stationFilter === 'DRINK' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('DRINK')">${t('湯品飲品', 'Drinks', 'ドリンク', '음료')}</button>
+          </div>
+          <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+            <span style="font-size:0.76rem; font-weight:900; color:var(--text-secondary);">⇅ ${t('排序：', 'Sort:', '並び順：', '정렬:')}</span>
+            <button type="button" class="pos-cat-pill ${state.kdsSortMode === 'FIFO' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsSortMode('FIFO')">${t('最緊急優先 (FIFO)', 'Most Urgent (FIFO)', '緊急度順 (FIFO)', '긴급 우선 (FIFO)')}</button>
+            <button type="button" class="pos-cat-pill ${state.kdsSortMode === 'NEWEST' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsSortMode('NEWEST')">${t('最新下單優先', 'Newest First', '新着順', '최신 주문순')}</button>
+          </div>
+        </div>
+  `;
+
+  panel.innerHTML = `
+    <div class="kds-panel-wrap">
+      ${unackCountForStore > 0 ? `
+        <div style="background:linear-gradient(90deg, #DC2626 0%, #EA580C 100%); color:#FFFFFF; padding:12px 16px; border-radius:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; box-shadow:0 6px 18px rgba(220,38,38,0.28); animation:pulse 1.5s infinite;">
+          <div style="display:flex; align-items:center; gap:10px; font-weight:900; font-size:0.95rem;">
+            <span style="font-size:1.2rem; display:inline-flex;">${typeof mfIcon === 'function' ? mfIcon('bell', 'mf-icon-lg') : ''}</span>
+            <span>${t(`新單提醒中：目前有 ${unackCountForStore} 筆新進訂單尚未確認`, `New Orders Alert: ${unackCountForStore} unacknowledged orders`, `新規注文通知中：未確認 ${unackCountForStore}件`, `신규 주문 알림: 미확인 주문 ${unackCountForStore}건`)}</span>
+          </div>
+          <button type="button" onclick="acknowledgeAllNewKdsOrders()" style="border:none; background:#FFFFFF; color:#DC2626; padding:8px 16px; border-radius:999px; font-weight:950; font-size:0.84rem; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.15);">
+ ${t('我看到了，停止提醒', 'Acknowledge & Stop Alert', '確認しました', '확인함 (알림 중지)')}
+          </button>
+        </div>
+      ` : ''}
+
+      ${isMobileCompact ? '' : kdsBatchSummaryHtml}
+
+      <div class="kds-toolbar">
+        ${isMobileCompact ? '' : kdsVerifyBarHtml}
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -6629,20 +6798,30 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:6px; border-top:1px dashed var(--border);">
-          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-            <span style="font-size:0.76rem; font-weight:900; color:var(--text-secondary);">${t('廚房分站過濾：', 'Kitchen Station:', 'キッチン担当：', '주방 파트:')}</span>
-            <button type="button" class="pos-cat-pill ${stationFilter === 'ALL' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('ALL')">${t('全部站點', 'All Stations', '全ステーション', '전체 파트')}</button>
-            <button type="button" class="pos-cat-pill ${stationFilter === 'MAIN' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('MAIN')">${t('主食飯麵', 'Mains', '主食', '메인')}</button>
-            <button type="button" class="pos-cat-pill ${stationFilter === 'SIDE' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('SIDE')">${t('炸物小菜', 'Sides', 'サイド', '사이드')}</button>
-            <button type="button" class="pos-cat-pill ${stationFilter === 'DRINK' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsStationFilter('DRINK')">${t('湯品飲品', 'Drinks', 'ドリンク', '음료')}</button>
+        ${isMobileCompact ? `
+          <div class="kds-mobile-tools-stack">
+            <details class="kds-mobile-accordion">
+              <summary>
+                <span>${t('即時廚房備料彙整', 'Kitchen Batch Prep')}</span>
+                <span class="kds-mobile-acc-meta">${t(`製作中 ${activeCookingOrders.length} 單 · ${totalActivePortions} 份`, `${activeCookingOrders.length} orders · ${totalActivePortions} items`)}</span>
+              </summary>
+              <div class="kds-mobile-acc-body">${kdsBatchSummaryHtml}</div>
+            </details>
+            <details class="kds-mobile-accordion">
+              <summary>
+                <span>${t('掃碼核銷與叫號看板', 'QR Verify & Call Board')}</span>
+              </summary>
+              <div class="kds-mobile-acc-body">${kdsVerifyBarHtml}</div>
+            </details>
+            <details class="kds-mobile-accordion">
+              <summary>
+                <span>${t('分站過濾與排序', 'Station & Sort')}</span>
+                <span class="kds-mobile-acc-meta">${stationFilter === 'ALL' ? t('全部站點', 'All') : stationFilter} · ${state.kdsSortMode === 'FIFO' ? 'FIFO' : t('最新', 'Newest')}</span>
+              </summary>
+              <div class="kds-mobile-acc-body">${kdsStationSortHtml}</div>
+            </details>
           </div>
-          <div style="display:flex; gap:5px; align-items:center;">
-            <span style="font-size:0.76rem; font-weight:900; color:var(--text-secondary);">⇅ ${t('排序：', 'Sort:', '並び順：', '정렬:')}</span>
-            <button type="button" class="pos-cat-pill ${state.kdsSortMode === 'FIFO' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsSortMode('FIFO')">${t('最緊急優先 (FIFO)', 'Most Urgent (FIFO)', '緊急度順 (FIFO)', '긴급 우선 (FIFO)')}</button>
-            <button type="button" class="pos-cat-pill ${state.kdsSortMode === 'NEWEST' ? 'active' : ''}" style="padding:4px 10px; font-size:0.75rem;" onclick="setKdsSortMode('NEWEST')">${t('最新下單優先', 'Newest First', '新着順', '최신 주문순')}</button>
-          </div>
-        </div>
+        ` : kdsStationSortHtml}
       </div>
 
       <div id="kdsOrdersGridBox" class="kds-orders-grid">
@@ -8263,8 +8442,31 @@ function renderMerchantSettingsPanel(store) {
   const showPromoDiscount = curPromoMode === 'discount' || curPromoMode === 'second_discount';
   const showPromoGift = curPromoMode === 'gift';
 
+  const isMobileCompact = typeof isMerchantMobileCompactMode === 'function' && isMerchantMobileCompactMode();
+  const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
+
   panel.innerHTML = `
     <div class="settings-panel-wrap">
+      ${isMobileCompact ? `
+        <div class="settings-section-card mobile-quick-actions-card">
+          <div class="settings-section-head" style="margin-bottom:10px;">
+            <h3 class="settings-section-title">${t('常用店務快捷鍵', 'Quick Store Actions', 'よく使う操作', '자주 쓰는 작업')}</h3>
+            <select class="select-input" style="width:auto; padding:4px 10px; font-size:0.78rem; font-weight:800;" onchange="setAppLanguage(this.value)" aria-label="Language">
+              <option value="zh-TW" ${(state.lang || 'zh-TW') === 'zh-TW' ? 'selected' : ''}>繁體中文</option>
+              <option value="en" ${state.lang === 'en' ? 'selected' : ''}>English</option>
+              <option value="ja" ${state.lang === 'ja' ? 'selected' : ''}>日本語</option>
+              <option value="ko" ${state.lang === 'ko' ? 'selected' : ''}>한국어</option>
+            </select>
+          </div>
+          <div class="mobile-quick-actions-grid">
+            <button type="button" class="mobile-quick-btn" onclick="openShiftZReportModal()">${typeof mfIcon === 'function' ? mfIcon('receipt') : ''}<span>${t('交班日結', 'Z-Report')}</span></button>
+            <button type="button" class="mobile-quick-btn" onclick="openCustomerPickupBoardModal()">${typeof mfIcon === 'function' ? mfIcon('tv') : ''}<span>${t('叫號看板', 'Call Board')}</span></button>
+            <button type="button" class="mobile-quick-btn" onclick="syncCloud(true)">${typeof mfIcon === 'function' ? mfIcon('refresh') : ''}<span>${t('同步雲端', 'Sync Cloud')}</span></button>
+            <button type="button" class="mobile-quick-btn danger" onclick="lockMerchantSession()">${typeof mfIcon === 'function' ? mfIcon('lock') : ''}<span>${t('鎖定後台', 'Lock POS')}</span></button>
+          </div>
+        </div>
+      ` : ''}
+
       <div class="settings-subtabs-bar">
         <div class="settings-subtabs-pills">
           <button type="button" class="pos-cat-pill ${sub === 'menu' ? 'active' : ''}" onclick="switchSettingsSubTab('menu')">${t('菜單管理', 'Menu', 'メニュー管理', '메뉴 관리')}</button>
@@ -8784,6 +8986,35 @@ function renderMerchantSettingsPanel(store) {
       ` : ''}
 
       ${sub === 'line' ? `
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <h3 class="settings-section-title">${t('操作介面模式', 'Display & POS Layout', '表示・レジモード', '화면 및 POS 모드')}</h3>
+          </div>
+          <div class="settings-form-grid">
+            ${(isNarrowViewport || state.merchantForceDesktopMode) ? `
+              <div class="settings-subbox" style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+                <div>
+                  <div style="font-weight:900; font-size:0.88rem; color:var(--text-primary);">${state.merchantForceDesktopMode ? t('目前為完整電腦／收銀版', 'Full Desktop / POS Mode Active') : t('目前為手機精簡管理版', 'Mobile Compact Mode Active')}</div>
+                  <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:3px;">${state.merchantForceDesktopMode ? t('可隨時切回手機精簡版，隱藏點餐頁並保留底部 3 顆大導覽鈕。', 'Return to compact mobile management view.') : t('如需在手機上使用櫃檯 POS 點餐與完整工具列，可切換為完整電腦版。', 'Enable full POS cashier tab and desktop toolbar.')}</div>
+                </div>
+                <button type="button" class="btn-outline" style="width:100%; font-weight:900; border-color:var(--brand); color:var(--brand-dark);" onclick="setMerchantForceDesktopMode(${state.merchantForceDesktopMode ? 'false' : 'true'})">
+                  ${state.merchantForceDesktopMode ? t('切回手機精簡管理版', 'Switch to Mobile Compact Mode') : t('切換為完整電腦／收銀版', 'Switch to Full Desktop / POS Mode')}
+                </button>
+              </div>
+            ` : ''}
+
+            <div class="settings-subbox" style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+              <div>
+                <div style="font-weight:900; font-size:0.88rem; color:var(--text-primary);">${t('極速方格收銀（傳統 POS 版）', 'Classic Fast-Grid POS')}</div>
+                <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:3px;">${t('零捲動固定色塊方格與右側快捷數字鍵，下次開啟電腦／平板會自動記住偏好。', 'Zero-scroll color-block cashier screen; remembered automatically on desktop/tablet.')}</div>
+              </div>
+              <button type="button" class="btn-tip-action" style="width:100%; background:#0F172A;" onclick="enterXp2ClassicMode()">
+                ${t('立即切換為極速方格收銀', 'Enter Classic Fast-Grid POS')}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('安全鎖與員工權限', 'Security Lock & Staff Permissions', 'セキュリティ・スタッフ権限', '보안 잠금 및 직원 권한')}</h3>
