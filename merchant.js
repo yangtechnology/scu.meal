@@ -6469,29 +6469,29 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
                   ${t('原離線號', 'Orig')} #${escapeHtml(o.originalOfflinePickupNumber)}
                 </span>
               ` : ''}
-              <span style="font-size:0.72rem; font-weight:900; background:${isPosSource ? '#F1F5F9' : '#EFF6FF'}; color:${isPosSource ? '#0F172A' : '#1D4ED8'}; padding:2px 7px; border-radius:6px; margin-left:4px;">
+              <span class="kds-card-source-badge" style="font-size:0.72rem; font-weight:900; background:${isPosSource ? '#F1F5F9' : '#EFF6FF'}; color:${isPosSource ? '#0F172A' : '#1D4ED8'}; padding:2px 7px; border-radius:6px; margin-left:4px;">
                 ${isPosSource ? `${t('現場單', 'Counter', '店頭', '매장')}` : (o.isReservation ? `${t('線上預訂', 'Pre-order', '予約', '예약')}` : `${t('線上單', 'Online', 'オンライン', '온라인')}`)}
               </span>
-              <span style="font-family:monospace; font-size:0.74rem; font-weight:900; background:${isServerVerified ? '#EEF2FF' : '#FEF3C7'}; color:${isServerVerified ? '#312E81' : '#92400E'}; padding:2px 7px; border-radius:6px; margin-left:4px;">
+              <span class="kds-card-verify-badge" style="font-family:monospace; font-size:0.74rem; font-weight:900; background:${isServerVerified ? '#EEF2FF' : '#FEF3C7'}; color:${isServerVerified ? '#312E81' : '#92400E'}; padding:2px 7px; border-radius:6px; margin-left:4px;">
                 ${escapeHtml(verBadgeText)}
               </span>
-              <span style="font-size:0.74rem; font-weight:800; background:#F1F5F9; color:#334155; padding:2px 7px; border-radius:6px; margin-left:4px;">
- ${escapeHtml(normalizeDateStr(o.pickupDate))} ${escapeHtml(normalizeTimeStr(o.pickupTime))}
+              <span class="kds-card-time-badge" style="font-size:0.74rem; font-weight:800; background:#F1F5F9; color:#334155; padding:2px 7px; border-radius:6px; margin-left:4px;">
+                ${normalizeDateStr(o.pickupDate) === todayStr ? escapeHtml(normalizeTimeStr(o.pickupTime)) : `${escapeHtml(normalizeDateStr(o.pickupDate).slice(5))} ${escapeHtml(normalizeTimeStr(o.pickupTime))}`}
               </span>
               ${isInLiveQueue ? `
-                <span class="kds-elapsed-badge ${elapsedMin >= 15 ? 'overdue' : ''}" style="margin-left:4px;">
+                <span class="kds-elapsed-badge kds-card-load-badge ${elapsedMin >= 15 ? 'overdue' : ''}" style="margin-left:4px;">
  ${elapsedMin > 45 ? t(`逾時 ${elapsedMin}分`, `Overdue ${elapsedMin}m`) : t(`已下鍋 ${elapsedMin}分 (負荷 ${workloadUnits})`, `Cooking ${elapsedMin}m (Load ${workloadUnits})`)}
                 </span>
               ` : ''}
             </div>
-            <span style="font-size:0.74rem; font-weight:900; padding:3px 9px; border-radius:999px; background:${isCancelled ? '#FEE2E2' : isDone ? '#E2E8F0' : isReady ? '#DCFCE7' : isScheduled ? '#DBEAFE' : '#FEF3C7'}; color:${isCancelled ? '#DC2626' : isDone ? '#475569' : isReady ? '#047857' : isScheduled ? '#1E40AF' : '#B45309'};">
+            <span style="font-size:0.74rem; font-weight:900; padding:3px 9px; border-radius:999px; white-space:nowrap; flex-shrink:0; background:${isCancelled ? '#FEE2E2' : isDone ? '#E2E8F0' : isReady ? '#DCFCE7' : isScheduled ? '#DBEAFE' : '#FEF3C7'}; color:${isCancelled ? '#DC2626' : isDone ? '#475569' : isReady ? '#047857' : isScheduled ? '#1E40AF' : '#B45309'};">
               ${escapeHtml(trTerm(o.status))}${notifyCount > 0 && !isDone && !isCancelled ? ` (${t(`叫號${notifyCount}次`, `#${notifyCount}`)})` : ''}
             </span>
           </div>
 
           <div style="font-size:0.9rem; font-weight:800; color:var(--text-primary); line-height:1.45; margin-bottom:6px; background:#F8FAFC; padding:8px 10px; border-radius:8px; border:1px solid #E2E8F0;">
             ${!isDone && !isCancelled ? `
-              <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:${allItemsChecked ? '#059669' : '#64748B'}; font-weight:900; margin-bottom:5px;">
+              <div class="kds-check-hint-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:${allItemsChecked ? '#059669' : '#64748B'}; font-weight:900; margin-bottom:5px;">
                 <span>${t('點擊單品逐項劃單出餐', 'Tap items to check off', '品目タップで調理済チェック', '메뉴를 탭하여 조리 체크')}</span>
                 <span>${t(`已備齊 ${checkedCount}/${visibleItems.length} 項`, `Ready ${checkedCount}/${visibleItems.length}`, `準備済 ${checkedCount}/${visibleItems.length}`, `준비됨 ${checkedCount}/${visibleItems.length}`)}</span>
               </div>
@@ -6745,10 +6745,60 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
         </div>
       ` : ''}
 
-      ${isMobileCompact ? '' : kdsBatchSummaryHtml}
+      ${isMobileCompact ? `
+        <div class="kds-toolbar kds-toolbar-mobile-compact">
+          <div class="kds-mobile-row1">
+            <div class="kds-mobile-date-pills">
+              <button type="button" class="pos-cat-pill kds-m-pill ${(kdsMode === 'LIVE_TODAY' || kdsMode === 'FULL_TODAY') && !isCloudSearchActive ? 'active' : ''}" onclick="setKdsDateFilter('LIVE_TODAY')">${t('今日', 'Today', '本日', '오늘')}</button>
+              <button type="button" class="pos-cat-pill kds-m-pill ${kdsMode === 'DATE' && state.kdsSelectedDate === tomorrowStr && !isCloudSearchActive ? 'active' : ''}" onclick="setKdsDateFilter(${escapeJsAttr(tomorrowStr)})">${t('明日', 'Tmrw', '明日', '내일')}</button>
+              <button type="button" class="pos-cat-pill kds-m-pill ${kdsMode === 'ALL_HISTORY' && !isCloudSearchActive ? 'active' : ''}" onclick="setKdsDateFilter('ALL')">${t('全部', 'All', '全て', '전체')}</button>
+            </div>
+            <input type="search" id="kdsSearchInputBox" class="select-input kds-mobile-search" placeholder="${t('查單號 / 手機 (Enter)', 'Order # / Phone...')}" value="${escapeHtml(state.kdsSearchQuery)}" oninput="handleKdsSearchInput(this.value)" onkeydown="if(event.key==='Enter'){ event.preventDefault(); runKdsCloudOrderSearch(this.value); }">
+          </div>
+
+          <div class="kds-mobile-status-strip">
+            <button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'ALL' ? 'active' : ''}" onclick="setKdsStatusFilter('ALL')">${t('全部', 'All')} (${countAll})</button>
+            <button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'COOKING' ? 'active' : ''}" onclick="setKdsStatusFilter('COOKING')">${t('製作中', 'Prep')} (${countCooking})</button>
+            ${countScheduled > 0 ? `<button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'SCHEDULED' ? 'active' : ''}" onclick="setKdsStatusFilter('SCHEDULED')">${t('預訂', 'Sched')} (${countScheduled})</button>` : ''}
+            <button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'UNPAID' ? 'active' : ''}" onclick="setKdsStatusFilter('UNPAID')">${t('待收款', 'Unpaid')} (${countUnpaid})</button>
+            <button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'READY' ? 'active' : ''}" onclick="setKdsStatusFilter('READY')">${t('待取餐', 'Ready')} (${countReady})</button>
+            <button type="button" class="filter-chip kds-m-status ${state.kdsStatusFilter === 'DONE' ? 'active' : ''}" onclick="setKdsStatusFilter('DONE')">${t('已完成', 'Done')} (${countDone})</button>
+          </div>
+
+          ${kdsSourceBannerHtml}
+
+          <details class="kds-mobile-accordion kds-mobile-adv-drawer">
+            <summary>
+              <span>${t('進階工具與日期篩選', 'Advanced Tools & Date Filter', '詳細ツール・日付検索', '고급 도구 및 날짜 필터')}</span>
+              <span class="kds-mobile-acc-meta">${t(`製作中 ${activeCookingOrders.length} 單`, `${activeCookingOrders.length} active`)}</span>
+            </summary>
+            <div class="kds-mobile-acc-body" style="display:flex; flex-direction:column; gap:10px;">
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                <div style="display:grid; grid-template-columns:1fr auto 1fr; gap:6px; align-items:center;">
+                  <input type="date" id="kdsRangeStartInput" class="select-input" style="padding:5px 8px; font-size:0.78rem;" value="${escapeHtml(kdsStart)}" onchange="if(document.getElementById('kdsRangeEndInput') && document.getElementById('kdsRangeEndInput').value < this.value) document.getElementById('kdsRangeEndInput').value = this.value;">
+                  <span style="font-weight:800; font-size:0.76rem;">~</span>
+                  <input type="date" id="kdsRangeEndInput" class="select-input" style="padding:5px 8px; font-size:0.78rem;" value="${escapeHtml(kdsEnd)}">
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn-tip-action" style="padding:6px 10px; font-size:0.76rem; background:#4F46E5;" onclick="applyKdsCustomDateRange()">${t('查日期區間', 'Query Range')}</button>
+                  <button type="button" class="pos-cat-pill ${kdsMode === 'FULL_TODAY' && !isCloudSearchActive ? 'active' : ''}" style="height:32px; font-size:0.76rem;" onclick="loadKdsFullTodayOrders(true)">${t('查全部今日', 'Full Today')}</button>
+                  <button type="button" class="filter-chip ${state.kdsSoundEnabled ? 'active' : ''}" style="padding:5px 10px; font-size:0.76rem;" onclick="toggleKdsSound()">
+                    ${state.kdsSoundEnabled ? t('語音播報：開', 'Voice: ON') : t('語音播報：關', 'Voice: OFF')}
+                  </button>
+                  <button type="button" class="btn-tip-action" style="padding:6px 10px; font-size:0.76rem; background:#0F172A;" onclick="runKdsCloudOrderSearch()">${t('雲端查單', 'Cloud Search')}</button>
+                </div>
+              </div>
+              ${kdsBatchSummaryHtml}
+              ${kdsVerifyBarHtml}
+              ${kdsStationSortHtml}
+            </div>
+          </details>
+        </div>
+      ` : `
+      ${kdsBatchSummaryHtml}
 
       <div class="kds-toolbar">
-        ${isMobileCompact ? '' : kdsVerifyBarHtml}
+        ${kdsVerifyBarHtml}
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -6798,31 +6848,9 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
           </div>
         </div>
 
-        ${isMobileCompact ? `
-          <div class="kds-mobile-tools-stack">
-            <details class="kds-mobile-accordion">
-              <summary>
-                <span>${t('即時廚房備料彙整', 'Kitchen Batch Prep')}</span>
-                <span class="kds-mobile-acc-meta">${t(`製作中 ${activeCookingOrders.length} 單 · ${totalActivePortions} 份`, `${activeCookingOrders.length} orders · ${totalActivePortions} items`)}</span>
-              </summary>
-              <div class="kds-mobile-acc-body">${kdsBatchSummaryHtml}</div>
-            </details>
-            <details class="kds-mobile-accordion">
-              <summary>
-                <span>${t('掃碼核銷與叫號看板', 'QR Verify & Call Board')}</span>
-              </summary>
-              <div class="kds-mobile-acc-body">${kdsVerifyBarHtml}</div>
-            </details>
-            <details class="kds-mobile-accordion">
-              <summary>
-                <span>${t('分站過濾與排序', 'Station & Sort')}</span>
-                <span class="kds-mobile-acc-meta">${stationFilter === 'ALL' ? t('全部站點', 'All') : stationFilter} · ${state.kdsSortMode === 'FIFO' ? 'FIFO' : t('最新', 'Newest')}</span>
-              </summary>
-              <div class="kds-mobile-acc-body">${kdsStationSortHtml}</div>
-            </details>
-          </div>
-        ` : kdsStationSortHtml}
+        ${kdsStationSortHtml}
       </div>
+      `}
 
       <div id="kdsOrdersGridBox" class="kds-orders-grid">
         ${kdsOrdersCardsHtml}
@@ -8171,6 +8199,99 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   const polylinePoints = pts.map(p => `${p.x},${p.y}`).join(' ');
   const areaPoints = `45,145 ${polylinePoints} ${pts[pts.length - 1].x},145`;
 
+  // 分類營收占比分析 & 套餐附餐飲料與加點統計（即時由 periodOrders 計算，並於雲端統計完整時對齊，確保桌機/平板/手機皆穩定呈現）
+  const menuCatById = {};
+  const menuCatByName = {};
+  (Array.isArray(store.menus) ? store.menus : []).forEach(m => {
+    if (!m) return;
+    const catName = String(m.category || '主餐').trim() || '主餐';
+    if (m.id) menuCatById[String(m.id)] = catName;
+    if (m.name) menuCatByName[String(m.name).trim()] = catName;
+  });
+  const resolveItemCategory = (it) => {
+    const rawCat = String((it && it.category) || '').trim();
+    if (rawCat) return rawCat;
+    if (it && it.id && menuCatById[String(it.id)]) return menuCatById[String(it.id)];
+    const cleanBase = String((it && (it.baseName || it.name)) || '').split(' [')[0].trim();
+    if (cleanBase && menuCatByName[cleanBase]) return menuCatByName[cleanBase];
+    return '其他分類';
+  };
+
+  const localCatMap = {};
+  const localComboDrinkMap = {};
+  const localAddOnMap = {};
+  let localCatTotalRev = 0;
+
+  periodOrders.forEach(o => {
+    const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
+    items.forEach(it => {
+      if (!it) return;
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const rev = it.isGift ? 0 : (Number(it.price) || 0) * qty;
+      const cat = resolveItemCategory(it);
+      if (!it.isGift && rev > 0) {
+        if (!localCatMap[cat]) localCatMap[cat] = { category: cat, qty: 0, revenue: 0 };
+        localCatMap[cat].qty += qty;
+        localCatMap[cat].revenue += rev;
+        localCatTotalRev += rev;
+      }
+
+      const cleanBase = String(it.baseName || it.name || '').split(' [')[0].trim();
+      if (it.isAddOn && cleanBase) {
+        localAddOnMap[cleanBase] = (localAddOnMap[cleanBase] || 0) + qty;
+      }
+
+      const sels = it.selections && typeof it.selections === 'object' ? it.selections : {};
+      Object.entries(sels).forEach(([k, val]) => {
+        if (!val) return;
+        const vals = Array.isArray(val) ? val : String(val).split(/[,、]/);
+        const isDrinkKey = /(套餐附餐飲料|附餐飲料|附餐飲品|飲品|飲料|Drink|Beverage)/i.test(k);
+        const isAddOnKey = !isDrinkKey && /(加料|加點|加購|升級|附餐|小菜|副餐|附湯|配料|Topping|Add-on|Extra|Side|Soup)/i.test(k);
+        vals.forEach(rawV => {
+          const vStr = String(rawV || '').trim();
+          if (!vStr || /^(不需|不要|無|免|None|No)/i.test(vStr)) return;
+          const hasExtraPrice = /\(\s*\+\s*\$?\d+\s*\)|\+\s*\$?\d+/.test(vStr);
+          const cleanLabel = vStr.replace(/\(\s*\+\s*\$?\d+\s*\)/g, '').replace(/\+\s*\$?\d+/g, '').trim();
+          if (!cleanLabel) return;
+          if (isDrinkKey) {
+            localComboDrinkMap[cleanLabel] = (localComboDrinkMap[cleanLabel] || 0) + qty;
+          } else if (isAddOnKey || hasExtraPrice) {
+            localAddOnMap[cleanLabel] = (localAddOnMap[cleanLabel] || 0) + qty;
+          }
+        });
+      });
+    });
+  });
+
+  const localCategoryBreakdown = Object.values(localCatMap)
+    .sort((a, b) => b.revenue - a.revenue)
+    .map(c => ({
+      ...c,
+      sharePct: localCatTotalRev > 0 ? Math.max(1, Math.round((c.revenue / localCatTotalRev) * 100)) : 0
+    }));
+
+  const effectiveCategoryBreakdown = (cloudA && Array.isArray(cloudA.categoryBreakdown) && cloudA.categoryBreakdown.length > 0)
+    ? cloudA.categoryBreakdown.map(c => ({
+        category: String(c.category || '其他分類'),
+        qty: Number(c.qty) || 0,
+        revenue: Number(c.revenue) || 0,
+        sharePct: Number(c.sharePct) || 0
+      }))
+    : localCategoryBreakdown;
+
+  const localComboDrinkStats = Object.entries(localComboDrinkMap)
+    .map(([name, qty]) => ({ name, qty }))
+    .sort((a, b) => b.qty - a.qty);
+
+  const effectiveComboDrinkStats = (cloudA && Array.isArray(cloudA.comboDrinkStats) && cloudA.comboDrinkStats.length > 0)
+    ? cloudA.comboDrinkStats.map(c => ({ name: String(c.name || ''), qty: Number(c.qty) || 0 })).filter(c => c.name && c.qty > 0)
+    : localComboDrinkStats;
+
+  const effectiveAddOnStats = Object.entries(localAddOnMap)
+    .map(([name, qty]) => ({ name, qty }))
+    .sort((a, b) => b.qty - a.qty)
+    .slice(0, 12);
+
   let drilldownOrders = periodOrders;
   const activeFilter = state.analyticsSelectedFilter;
   if (activeFilter) {
@@ -8180,6 +8301,10 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
     } else if (activeFilter.type === 'ITEM') {
       drilldownOrders = periodOrders.filter(o =>
         Array.isArray(o.structuredItems) && o.structuredItems.some(it => (it.baseName || it.name) === activeFilter.key)
+      );
+    } else if (activeFilter.type === 'CATEGORY') {
+      drilldownOrders = periodOrders.filter(o =>
+        Array.isArray(o.structuredItems) && o.structuredItems.some(it => resolveItemCategory(it) === activeFilter.key)
       );
     }
   }
@@ -8259,40 +8384,91 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
         </div>
       </div>
 
-      ${cloudA && (cloudA.categoryBreakdown.length > 0 || cloudA.comboDrinkStats.length > 0) ? `
-        <div class="charts-grid" style="margin-bottom:12px;">
-          <div class="chart-card">
-            <div style="font-weight:900; font-size:0.92rem; margin-bottom:8px;">${t('分類營收佔比分析 (Category Share)', 'Category Revenue Share', 'カテゴリ別売上構成', '카테고리별 매출 비중')}</div>
-            <div style="display:flex; flex-direction:column; gap:7px;">
-              ${cloudA.categoryBreakdown.slice(0, 6).map(cat => `
-                <div>
-                  <div style="display:flex; justify-content:space-between; font-size:0.78rem; font-weight:800; margin-bottom:2px;">
-                    <span>${escapeHtml(trTerm(cat.category))} (${cat.qty} ${t('份', 'pcs')})</span>
-                    <span style="color:var(--brand-dark);">NT$ ${cat.revenue.toLocaleString()} (${cat.sharePct}%)</span>
+      <div class="charts-grid" style="margin-bottom:12px;">
+        <div class="chart-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <span style="font-weight:900; font-size:0.94rem;">${t('分類營收占比分析', 'Category Revenue Share', 'カテゴリ別売上構成', '카테고리별 매출 비중')}</span>
+            <span style="font-size:0.72rem; color:var(--text-secondary); font-weight:700;">${t('點擊分類篩選明細', 'Click category to filter')}</span>
+          </div>
+          ${effectiveCategoryBreakdown.length === 0 ? `
+            <div style="font-size:0.82rem; color:var(--text-muted); padding:14px 0;">${t('此區間尚無分類營收資料', 'No category revenue data in this period')}</div>
+          ` : `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              ${effectiveCategoryBreakdown.slice(0, 8).map((cat, cIdx) => {
+                const isCatActive = activeFilter?.type === 'CATEGORY' && activeFilter?.key === cat.category;
+                const barColors = ['#F97316', '#3B82F6', '#10B981', '#8B5CF6', '#EC4899', '#0EA5E9', '#EAB308', '#64748B'];
+                const barColor = barColors[cIdx % barColors.length];
+                return `
+                  <div class="analytics-cat-row ${isCatActive ? 'active' : ''}"
+                       onmousemove="showAnalyticsTooltip(event, ${escapeJsAttr(trTerm(cat.category))}, ${escapeJsAttr('NT$ ' + cat.revenue.toLocaleString() + ' · ' + cat.qty + pcsUnit)}, ${escapeJsAttr(cat.sharePct + '%')})"
+                       onmouseleave="hideAnalyticsTooltip()"
+                       onclick="filterAnalyticsOrdersByKey('CATEGORY', ${escapeJsAttr(cat.category)}, ${escapeJsAttr(trTerm(cat.category))})">
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; font-weight:850; margin-bottom:4px; gap:8px;">
+                      <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+                        <span style="width:9px; height:9px; border-radius:3px; background:${barColor}; flex-shrink:0;"></span>
+                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(trTerm(cat.category))}</span>
+                        <span style="font-size:0.72rem; color:var(--text-secondary); font-weight:700;">(${cat.qty}${pcsUnit})</span>
+                      </span>
+                      <span style="color:var(--brand-dark); white-space:nowrap;">NT$ ${cat.revenue.toLocaleString()} (${cat.sharePct}%)</span>
+                    </div>
+                    <div style="height:8px; background:#F1F5F9; border-radius:999px; overflow:hidden;">
+                      <div style="height:100%; width:${Math.min(100, Math.max(2, cat.sharePct))}%; background:${barColor}; border-radius:999px;"></div>
+                    </div>
                   </div>
-                  <div style="height:7px; background:#F1F5F9; border-radius:999px; overflow:hidden;">
-                    <div style="height:100%; width:${Math.min(100, cat.sharePct)}%; background:linear-gradient(90deg, #F97316, #EA580C); border-radius:999px;"></div>
-                  </div>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
-          </div>
-          <div class="chart-card">
-            <div style="font-weight:900; font-size:0.92rem; margin-bottom:8px;">${t('套餐附餐飲料與加點統計', 'Combo Drinks & Add-on Breakdown', 'セットドリンク集計', '세트 음료 및 추가 집계')}</div>
-            ${cloudA.comboDrinkStats.length === 0 ? `
-              <div style="font-size:0.8rem; color:var(--text-muted); padding:10px 0;">${t('此區間無套餐附餐飲料紀錄', 'No combo drinks recorded in this period')}</div>
-            ` : `
-              <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                ${cloudA.comboDrinkStats.map(cd => `
-                  <span style="background:#EFF6FF; border:1px solid #BFDBFE; color:#1E40AF; padding:5px 10px; border-radius:999px; font-size:0.78rem; font-weight:900;">
- <span data-dish-name="1">${escapeHtml(trTerm(cd.name))}</span> ×${cd.qty}
-                  </span>
-                `).join('')}
-              </div>
-            `}
-          </div>
+          `}
         </div>
-      ` : ''}
+
+        <div class="chart-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <span style="font-weight:900; font-size:0.94rem;">${t('套餐附餐飲料與加點統計', 'Combo Drinks & Add-on Breakdown', 'セットドリンク・追加集計', '세트 음료 및 추가 집계')}</span>
+            <span style="font-size:0.72rem; color:var(--indigo); font-weight:800;">
+              ${t(`附餐 ${effectiveComboDrinkStats.reduce((s, x) => s + x.qty, 0)}${pcsUnit} · 加點 ${effectiveAddOnStats.reduce((s, x) => s + x.qty, 0)}${pcsUnit}`, `Drinks ${effectiveComboDrinkStats.reduce((s, x) => s + x.qty, 0)} · Add-ons ${effectiveAddOnStats.reduce((s, x) => s + x.qty, 0)}`)}
+            </span>
+          </div>
+
+          ${effectiveComboDrinkStats.length === 0 && effectiveAddOnStats.length === 0 ? `
+            <div style="font-size:0.82rem; color:var(--text-muted); padding:14px 0;">${t('此區間尚無套餐附餐飲料或加點紀錄', 'No combo drinks or add-ons recorded in this period')}</div>
+          ` : `
+            ${effectiveComboDrinkStats.length > 0 ? `
+              <div style="margin-bottom:${effectiveAddOnStats.length > 0 ? '12px' : '0'};">
+                <div style="font-size:0.75rem; font-weight:850; color:var(--text-secondary); margin-bottom:6px;">${t('套餐附餐飲料', 'Combo Drinks')}</div>
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                  ${(function () {
+                    const maxDrinkQty = Math.max(1, ...effectiveComboDrinkStats.map(d => d.qty));
+                    return effectiveComboDrinkStats.slice(0, 6).map(cd => `
+                      <div>
+                        <div style="display:flex; justify-content:space-between; font-size:0.78rem; font-weight:800; margin-bottom:2px;">
+                          <span data-dish-name="1">${escapeHtml(trTerm(cd.name))}</span>
+                          <span style="color:#1D4ED8; font-weight:900;">×${cd.qty}</span>
+                        </div>
+                        <div style="height:6px; background:#EFF6FF; border-radius:999px; overflow:hidden;">
+                          <div style="height:100%; width:${Math.max(6, Math.round((cd.qty / maxDrinkQty) * 100))}%; background:#3B82F6; border-radius:999px;"></div>
+                        </div>
+                      </div>
+                    `).join('');
+                  })()}
+                </div>
+              </div>
+            ` : ''}
+
+            ${effectiveAddOnStats.length > 0 ? `
+              <div>
+                <div style="font-size:0.75rem; font-weight:850; color:var(--text-secondary); margin-bottom:6px;">${t('熱門加點／加料明細', 'Popular Add-ons & Extras')}</div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                  ${effectiveAddOnStats.map(ao => `
+                    <span style="background:#F5F3FF; border:1px solid #DDD6FE; color:#5B21B6; padding:4px 10px; border-radius:999px; font-size:0.77rem; font-weight:850;">
+                      <span data-dish-name="1">${escapeHtml(trTerm(ao.name))}</span> ×${ao.qty}
+                    </span>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          `}
+        </div>
+      </div>
 
       <div class="charts-grid">
         <div class="chart-card">
@@ -8464,6 +8640,9 @@ function renderMerchantSettingsPanel(store) {
             <button type="button" class="mobile-quick-btn" onclick="syncCloud(true)">${typeof mfIcon === 'function' ? mfIcon('refresh') : ''}<span>${t('同步雲端', 'Sync Cloud')}</span></button>
             <button type="button" class="mobile-quick-btn danger" onclick="lockMerchantSession()">${typeof mfIcon === 'function' ? mfIcon('lock') : ''}<span>${t('鎖定後台', 'Lock POS')}</span></button>
           </div>
+          <button type="button" class="btn-outline" style="width:100%; margin-top:10px; height:40px; font-weight:900; border-color:var(--brand); color:var(--brand-dark);" onclick="setMerchantForceDesktopMode(true)">
+            ${t('切換為完整電腦／收銀版（開啟 POS 點餐）', 'Switch to Full Desktop / POS Mode')}
+          </button>
         </div>
       ` : ''}
 
@@ -9118,6 +9297,13 @@ function renderMerchantSettingsPanel(store) {
           </div>
         </div>
 
+        ${isMobileCompact ? `
+        <details class="settings-accordion">
+          <summary>
+            <span>${t('出單機與印表機設定', 'Printers & Auto-Print', 'プリンター設定', '프린터 설정')}<span class="settings-accordion-meta">${store.printerAutoEnabled !== false ? t('自動出單開', 'ON') : t('已暫停', 'OFF')}</span></span>
+          </summary>
+          <div class="settings-accordion-body">
+        ` : `
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('出單機與印表機設定', 'Printers & Auto-Print', 'プリンター設定', '프린터 설정')}</h3>
@@ -9125,6 +9311,7 @@ function renderMerchantSettingsPanel(store) {
               ${store.printerAutoEnabled !== false ? t('自動出單啟用中', 'Auto-Print ON') : t('已暫停自動出單', 'Auto-Print OFF')}
             </span>
           </div>
+        `}
 
           <div class="settings-subbox" style="margin-bottom:12px;">
             <div class="settings-subbox-title">${t('背景自動出單機 (Print Bridge)', 'Silent Auto-Print Bridge')}</div>
@@ -9172,7 +9359,12 @@ function renderMerchantSettingsPanel(store) {
               }).join('')}
             </div>
           </div>
+        ${isMobileCompact ? `
+          </div>
+        </details>
+        ` : `
         </div>
+        `}
 
         <details class="settings-accordion" ${state.settingsAdvancedLineOpen ? 'open' : ''} ontoggle="state.settingsAdvancedLineOpen = this.open">
           <summary>

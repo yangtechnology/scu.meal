@@ -5690,6 +5690,94 @@ html.pos-font-xlarge .pos-dish-tile.is-dense-tile .pos-tile-name {
   }
 }
 
+/* ==================== v26.20 分析互動分類列 & 手機版 KDS 兩列極簡工具列與卡片去雜訊 ==================== */
+.analytics-cat-row {
+  padding: 5px 7px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.analytics-cat-row:hover {
+  background: #F8FAFC;
+}
+
+.analytics-cat-row.active {
+  background: #FFF7ED;
+  box-shadow: inset 0 0 0 1.5px #FB923C;
+}
+
+body.merchant-mobile-compact .charts-grid {
+  grid-template-columns: 1fr !important;
+}
+
+.kds-toolbar-mobile-compact {
+  padding: 10px 10px 8px !important;
+  gap: 8px !important;
+}
+
+.kds-mobile-row1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.kds-mobile-date-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kds-m-pill {
+  height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 0.78rem !important;
+}
+
+.kds-mobile-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px !important;
+  padding: 4px 10px !important;
+  font-size: 0.8rem !important;
+}
+
+.kds-mobile-status-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.kds-mobile-status-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.kds-m-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 5px 11px !important;
+  font-size: 0.78rem !important;
+}
+
+.kds-mobile-adv-drawer > summary {
+  padding: 7px 10px !important;
+  font-size: 0.78rem !important;
+  color: var(--text-secondary) !important;
+}
+
+body.merchant-mobile-compact .kds-card-source-badge,
+body.merchant-mobile-compact .kds-card-verify-badge,
+body.merchant-mobile-compact .kds-card-load-badge,
+body.merchant-mobile-compact .kds-check-hint-row {
+  display: none !important;
+}
+
 /* ============================================================================
  * XP 專屬純 POS 滿版模式 (?xp=1) — 嚴格相容舊版 Chrome，無 inset/dvh/svh/CSS變數
  * ============================================================================ */
