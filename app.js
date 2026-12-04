@@ -8588,7 +8588,11 @@ async function askAiConcierge(presetQuery) {
   const fastestStore = activeStoresPool.slice().sort((a, b) => a.avgPrepMinutes - b.avgPrepMinutes || b.aiScore - a.aiScore)[0];
   const busiestStore = activeStoresPool.slice().sort((a, b) => b.avgPrepMinutes - a.avgPrepMinutes)[0];
   const actualWaitDiff = busiestStore.avgPrepMinutes - fastestStore.avgPrepMinutes;
-  const firstAvailDish = (fastestStore.menus || []).find(m => !m.soldOut) || (fastestStore.menus && fastestStore.menus[0]) || { id: 'M01', name: '招牌主餐', price: 75 };
+  const isSideOrFriedMenu = (m) => /(酥炸|炸物|小菜|點心|副餐|單點|雞塊|薯|甜不辣|花枝丸|熱狗|雞米花|起司條|飲|茶|湯|豆漿|豆腐|side|snack|fried|crispy|drink|tea|soup)/i.test(`${m && m.category || ''} ${m && m.name || ''}`);
+  const firstAvailDish = (fastestStore.menus || []).find(m => !m.soldOut && !isSideOrFriedMenu(m))
+    || (fastestStore.menus || []).find(m => !m.soldOut)
+    || (fastestStore.menus && fastestStore.menus[0])
+    || { id: 'M01', name: '招牌主餐', price: 75 };
 
   if (/^(你好|您好|哈囉|嗨|hi|hello|hey|help|who are you|test|在嗎|你是誰|測試|早安|午安|晚安|こんにちは|こんばんは|おはよう|안녕|안녕하세요)[！!？?\s]*$/i.test(q)) {
     const storeNames = activeStoresPool.map(s => `${trTerm(s.name)} (~${s.avgPrepMinutes}${t('分', 'm', '分', '분')})`).join(curLang === 'zh-TW' ? '、' : ', ');
@@ -8621,14 +8625,20 @@ async function askAiConcierge(presetQuery) {
     return;
   }
 
+  const wantsFriedOrSnack = /(炸|酥|點心|小菜|雞塊|薯|甜不辣|snack|fried|crispy|揚げ|튀김)/i.test(q);
+  const wantsDrinkOrSoup = /(飲|茶|奶|湯|豆漿|渴|drink|tea|soup|ドリンク|음료)/i.test(q);
   const candidates = [];
   activeStoresPool.forEach(s => {
     (s.menus || []).forEach(m => {
       if (m.soldOut) return;
       const nm = `${m.name || ''} ${m.nameEn || ''}`.toLowerCase();
       const cat = String(m.category || '').toLowerCase();
-      const isDrinkOrSide = m.price <= 45 && /(茶|湯|飲|豆漿|豆腐|tea|soup|drink|soy milk)/.test(nm);
-      let score = s.aiScore + (isDrinkOrSide ? -20 : 10);
+      const nmCat = `${nm} ${cat}`;
+      const isDrinkOrSoup = /(茶|湯|飲|奶|豆漿|紅茶|青茶|可樂|tea|soup|drink|soy milk)/.test(nmCat);
+      const isFriedSnack = !isDrinkOrSoup && /(酥炸|炸物|小菜|點心|副餐|單點|雞塊|薯|甜不辣|花枝丸|熱狗|雞米花|起司條|豆腐|side|snack|fried|crispy)/.test(nmCat);
+      const isDrinkOrSide = isDrinkOrSoup || isFriedSnack;
+      const isMainDish = !isDrinkOrSide;
+      let score = s.aiScore + (isMainDish ? 24 : (isFriedSnack ? (wantsFriedOrSnack ? 16 : -14) : (wantsDrinkOrSoup ? 14 : -24)));
       const hitReasons = [];
 
       if (/(趕|10分|快|免排隊|不排隊|fast|quick|10\s*min|hurry|short wait|早い|10分|빨리|빠른)/.test(q)) {
@@ -8645,7 +8655,7 @@ async function askAiConcierge(presetQuery) {
       if (budgetMatch || /(預算|便宜|cp|優惠|折|budget|cheap|value|under|deal|promo|安い|お得|予算|예산|가성비|저렴)/.test(q)) {
         const limit = budgetMatch ? parseInt(budgetMatch[1], 10) : 100;
         const netPrice = m.price - (m.price >= AI_DISCOUNT_MIN_SUBTOTAL ? (s.promoDiscount || 0) : 0);
-        if (netPrice <= limit && !isDrinkOrSide) {
+        if (netPrice <= limit && (isMainDish || (isFriedSnack && wantsFriedOrSnack))) {
           score += 42;
           hitReasons.push(t(
             `價格 NT$${m.price} 符合 $${limit} 內高划算度預算`,
@@ -8653,6 +8663,8 @@ async function askAiConcierge(presetQuery) {
             `NT$${m.price}で予算NT$${limit}以内の高コスパ`,
             `NT$${m.price}로 NT$${limit} 예산 내 가성비 우수`
           ));
+        } else if (netPrice <= limit && isFriedSnack) {
+          score += 14;
         } else if (netPrice > limit) {
           score -= 30;
         }

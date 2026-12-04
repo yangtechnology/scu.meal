@@ -8473,7 +8473,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                 <span class="ai-prep-title">${ic('sparkles')} ${t('AI 智慧備料預測', 'AI Smart Prep Forecast', 'AI仕込み予測', 'AI 스마트 준비 예측')}</span>
                 ${fc ? `
                   <span class="ai-prep-engine-pill ${fc.fromCache ? 'cached' : ''}">
-                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : (fc.engine === 'GEMINI_2_5_FLASH' ? 'Gemini 2.5 Flash' : t('規則引擎', 'Rule Engine'))}
+                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : (String(fc.engine || '').startsWith('GEMINI_') ? 'Gemini 3.5 Flash-Lite' : t('規則引擎', 'Rule Engine'))}
                   </span>
                 ` : ''}
               </div>
