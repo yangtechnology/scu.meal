@@ -7106,7 +7106,7 @@ function openOptionsModal(item, prefilledSelections = null) {
             <div style="display:flex; align-items:center; gap:8px;">
               <span style="font-weight:750; color:var(--text-primary); ${ch.soldOut ? 'text-decoration:line-through;' : ''}">${escapeHtml(trTerm(ch.label))}</span>
               ${ch.extra > 0 ? `<span style="font-weight:800; color:var(--brand); font-size:0.84rem;">+NT$${ch.extra}/份</span>` : ''}
-              ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out')}</span>` : ''}
+              ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out', '売切れ', '품절')}</span>` : ''}
             </div>
             ${!ch.soldOut ? `
               <div class="card-inline-stepper">
@@ -7159,7 +7159,7 @@ function openOptionsModal(item, prefilledSelections = null) {
               <div style="display:flex; align-items:center; gap:10px;">
                 <input type="${inputType}" name="optgrp-${escapeHtml(optName)}" value="${escapeHtml(ch.label)}" data-extra="${ch.extra}" data-soldout="${ch.soldOut ? '1' : '0'}" data-subbox="${hasSub ? subBoxId : ''}" ${isChecked ? 'checked' : ''} ${ch.soldOut ? 'disabled' : ''} onchange="checkModalSelections()" style="width:18px; height:18px; accent-color:var(--brand);">
                 <span style="font-weight:700; color:var(--text-primary); ${ch.soldOut ? 'text-decoration:line-through;' : ''}">${escapeHtml(trTerm(ch.label))}</span>
-                ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out')}</span>` : ''}
+                ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out', '売切れ', '품절')}</span>` : ''}
               </div>
               ${ch.extra > 0 ? `<span style="font-weight:800; color:var(--brand); font-size:0.86rem;">+NT$${ch.extra}</span>` : ''}
             </label>
@@ -7180,7 +7180,7 @@ function openOptionsModal(item, prefilledSelections = null) {
   content.insertAdjacentHTML('beforeend', `
     <div style="margin-top:6px; padding-top:12px; border-top:1px dashed var(--border);">
       <label class="field-label" style="margin-bottom:5px;">${t('單品客製備註（選填，例如：不要蔥、醬料分開、去冰）', 'Item Note (Optional)', '個別メモ（任意）', '개별 요청사항 (선택)')}</label>
-      <input type="text" id="optItemNoteInput" maxlength="60" class="select-input" placeholder="${t('僅針對此道餐點之特別需求...', 'Special request for this dish...')}" value="${escapeHtml((state.editingCartIndex > -1 && (state.isPosConfiguring ? state.posCart : state.cartItems)[state.editingCartIndex]?.itemNote) || '')}">
+      <input type="text" id="optItemNoteInput" maxlength="60" class="select-input" placeholder="${t('僅針對此道餐點之特別需求...', 'Special request for this dish...', 'この料理へのご要望...', '이 메뉴에 대한 요청사항...')}" value="${escapeHtml((state.editingCartIndex > -1 && (state.isPosConfiguring ? state.posCart : state.cartItems)[state.editingCartIndex]?.itemNote) || '')}">
     </div>
   `);
 
@@ -7291,11 +7291,11 @@ function checkModalSelections() {
     btn.disabled = false;
     const finalPrice = Math.max(0, Number(item.price) + extra);
     btn.innerText = state.editingCartIndex > -1
-      ? `${t('儲存變更', 'Save Changes')} (NT$ ${finalPrice})`
-      : `${t('確認加入', 'Add to Cart')} (NT$ ${finalPrice})`;
+      ? `${t('儲存變更', 'Save Changes', '変更を保存', '변경사항 저장')} (NT$ ${finalPrice})`
+      : `${t('確認加入', 'Add to Cart', 'カートに追加', '장바구니 담기')} (NT$ ${finalPrice})`;
   } else {
     btn.disabled = true;
-    btn.innerText = constraintWarning || t('請完成必選項目', 'Please select required options');
+    btn.innerText = constraintWarning || t('請完成必選項目', 'Please select required options', '必須項目を選択してください', '필수 옵션을 선택해주세요');
   }
 }
 
