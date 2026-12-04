@@ -450,6 +450,7 @@ function switchMerchantStore(storeId) {
   state.analyticsRangeOrders = null;
   state.analyticsOrdersLoading = false;
   state.analyticsOrdersError = '';
+  state.aiPrepForecast = null;
   state.kdsDateMode = 'LIVE_TODAY';
   state.kdsRangeOrders = null;
   state.kdsSearchOrders = null;
@@ -7943,6 +7944,72 @@ function exportStoreAnalyticsCsv() {
   showToast(`${t(`已匯出會計報表（共 ${orders.length} 筆）`, `Exported ${orders.length} orders CSV`)}`);
 }
 
+async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
+  if (!storeId || !isMerchantSessionValidNow()) return;
+  const reqSeq = (state.aiPrepForecastReqSeq || 0) + 1;
+  state.aiPrepForecastReqSeq = reqSeq;
+  const prevData = (state.aiPrepForecast && state.aiPrepForecast.storeId === storeId) ? state.aiPrepForecast.data : null;
+  state.aiPrepForecast = {
+    storeId,
+    loading: true,
+    error: '',
+    data: prevData
+  };
+  const curStore = state.stores.find(s => s.id === state.merchantStoreId);
+  if (forceRefresh && curStore && state.storeTabMode === 'analytics') {
+    renderMerchantAnalyticsPanel(curStore, true);
+  }
+
+  try {
+    const res = await fetch(GAS_URL, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'getMerchantAiPrepForecast',
+        ...getMerchantAuthPayload(),
+        storeId,
+        forceRefresh: Boolean(forceRefresh)
+      })
+    });
+    const data = await res.json();
+    if (state.aiPrepForecastReqSeq !== reqSeq) return;
+    if (data && data.success) {
+      state.aiPrepForecast = {
+        storeId,
+        loading: false,
+        error: '',
+        data
+      };
+      if (forceRefresh) {
+        showToast(t('已重新產生明日 AI 備料預測！', 'Refreshed tomorrow AI prep forecast!'));
+      }
+    } else {
+      state.aiPrepForecast = {
+        storeId,
+        loading: false,
+        error: (data && data.message) ? String(data.message) : t('無法載入 AI 備料預測', 'Failed to load AI prep forecast'),
+        data: prevData
+      };
+      if (forceRefresh) showToast(state.aiPrepForecast.error);
+    }
+  } catch (e) {
+    if (state.aiPrepForecastReqSeq !== reqSeq) return;
+    state.aiPrepForecast = {
+      storeId,
+      loading: false,
+      error: t('網路連線異常，暫無法載入 AI 備料預測', 'Network error loading AI prep forecast'),
+      data: prevData
+    };
+    if (forceRefresh) showToast(state.aiPrepForecast.error);
+  }
+
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (store && state.storeTabMode === 'analytics') {
+    renderMerchantAnalyticsPanel(store, true);
+  }
+}
+
 function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   const panel = document.getElementById('storePanel-analytics');
   if (!panel) return;
@@ -7967,6 +8034,9 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
     && Boolean(state.analyticsRangeOrders.includeAllHistory) === isAllHistory
   );
 
+  const prepForecastMatchesStore = Boolean(state.aiPrepForecast && state.aiPrepForecast.storeId === store.id);
+  const prepForecastState = prepForecastMatchesStore ? state.aiPrepForecast : null;
+
   // 只在進入分析分頁、切換店家或手動變更日期區間時按需呼叫一次；背景 initBundle 輪詢命中快取絕不重複查 D1
   if (!skipCloudFetch) {
     if (!cachedOk) {
@@ -7974,6 +8044,9 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
     }
     if (!rangeCachedOk && !state.analyticsOrdersLoading) {
       fetchOrdersByDateRangeFromCloud(store.id, startDate, endDate, { includeAllHistory: isAllHistory });
+    }
+    if (!prepForecastMatchesStore) {
+      fetchMerchantAiPrepForecast(store.id, false);
     }
   }
 
@@ -8384,6 +8457,98 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
         </div>
       </div>
 
+      ${(function () {
+        const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
+        const fcLoading = Boolean(prepForecastState && prepForecastState.loading);
+        const fcError = prepForecastState && prepForecastState.error ? prepForecastState.error : '';
+        const fc = prepForecastState && prepForecastState.data ? prepForecastState.data : null;
+        const recItems = fc && Array.isArray(fc.recommendedItems) ? fc.recommendedItems.slice(0, 8) : [];
+        const tips = fc && Array.isArray(fc.operationalTips) ? fc.operationalTips : [];
+        const w = fc && fc.weather ? fc.weather : null;
+        const cal = fc && fc.calendar ? fc.calendar : null;
+        return `
+          <div class="chart-card ai-prep-forecast-card">
+            <div class="ai-prep-head">
+              <div class="ai-prep-title-wrap">
+                <span class="ai-prep-title">${ic('sparkles')} ${t('AI 智慧備料預測', 'AI Smart Prep Forecast', 'AI仕込み予測', 'AI 스마트 준비 예측')}</span>
+                ${fc ? `
+                  <span class="ai-prep-engine-pill ${fc.fromCache ? 'cached' : ''}">
+                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : (fc.engine === 'GEMINI_2_5_FLASH' ? 'Gemini 2.5 Flash' : t('規則引擎', 'Rule Engine'))}
+                  </span>
+                ` : ''}
+              </div>
+              <button type="button" class="btn-outline ai-prep-refresh-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, true)">
+                ${ic('refresh')} <span>${fcLoading ? t('預測中...', 'Forecasting...') : t('重新預測', 'Refresh Forecast')}</span>
+              </button>
+            </div>
+
+            ${fcLoading && !fc ? `
+              <div class="ai-prep-empty">${t('正在結合近 4 週同星期銷量、明日外雙溪天氣與東吳行事曆產生備料建議...', 'Loading tomorrow prep forecast...')}</div>
+            ` : fcError && !fc ? `
+              <div class="ai-prep-empty error">${escapeHtml(fcError)}</div>
+            ` : fc ? `
+              <div class="ai-prep-meta-grid">
+                <div class="ai-prep-meta-box">
+                  <div class="ai-prep-meta-label">${t('預測日期', 'Target Date')}</div>
+                  <div class="ai-prep-meta-val">${escapeHtml(fc.targetDate || '')} (${escapeHtml(fc.targetDayOfWeek || '')})</div>
+                </div>
+                <div class="ai-prep-meta-box">
+                  <div class="ai-prep-meta-label">${t('外雙溪明日天氣', 'Waishuanghsi Weather')}</div>
+                  <div class="ai-prep-meta-val">${w ? `${escapeHtml(w.conditionLabel || '')} ${w.tempMin}–${w.tempMax}°C · ${t('降雨', 'Rain')} ${w.rainProb}%` : '—'}</div>
+                </div>
+                <div class="ai-prep-meta-box">
+                  <div class="ai-prep-meta-label">${t('東吳行事曆', 'SCU Calendar')}</div>
+                  <div class="ai-prep-meta-val">${cal ? escapeHtml(cal.label || '正常上課日') : '—'}</div>
+                </div>
+                <div class="ai-prep-meta-box highlight">
+                  <div class="ai-prep-meta-label">${t('明日預估總單量', 'Est. Orders')}</div>
+                  <div class="ai-prep-meta-val accent">${Number(fc.estimatedTotalOrders || 0)} ${t('單', 'orders')}${fc.baseline && fc.baseline.avgDailyOrders ? `<small class="ai-prep-base-note"> (${t('均量', 'avg')} ${fc.baseline.avgDailyOrders})</small>` : ''}</div>
+                </div>
+              </div>
+
+              ${recItems.length > 0 ? `
+                <div class="ai-prep-section-label">${t('主力品項建議備料份數（前 8 項）', 'Recommended Prep Quantities (Top 8)')}</div>
+                <div class="ai-prep-items-grid">
+                  ${recItems.map(it => {
+                    const delta = Number(it.deltaPct) || 0;
+                    const deltaCls = delta > 4 ? 'up' : (delta < -4 ? 'down' : 'flat');
+                    const deltaText = delta > 0 ? `+${delta}%` : (delta < 0 ? `${delta}%` : t('持平', '0%'));
+                    return `
+                      <div class="ai-prep-item-card">
+                        <div class="ai-prep-item-top">
+                          <span data-dish-name="1" class="ai-prep-item-name">${escapeHtml(it.name)}</span>
+                          <span class="ai-prep-delta ${deltaCls}">${escapeHtml(deltaText)}</span>
+                        </div>
+                        <div class="ai-prep-item-qty">
+                          <strong>${Number(it.suggestedPrepQty) || 0}</strong><span>${t('份', 'pcs')}</span>
+                          <small>${t('近4週均', '4w avg')} ${it.baselineAvgQty || 0}</small>
+                        </div>
+                        ${it.reason ? `<div class="ai-prep-item-reason">${escapeHtml(it.reason)}</div>` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <div class="ai-prep-empty">${t('近 4 週尚無足夠歷史銷量可推算單品備料份數', 'Not enough historical orders to forecast item quantities yet.')}</div>
+              `}
+
+              ${(fc.weatherCalendarReason || tips.length > 0) ? `
+                <div class="ai-prep-reason-box">
+                  ${fc.weatherCalendarReason ? `<div class="ai-prep-reason-text"><strong>${t('調整原因：', 'Reasoning: ')}</strong>${escapeHtml(fc.weatherCalendarReason)}</div>` : ''}
+                  ${tips.length > 0 ? `
+                    <ul class="ai-prep-tips-list">
+                      ${tips.map(tp => `<li>${escapeHtml(tp)}</li>`).join('')}
+                    </ul>
+                  ` : ''}
+                </div>
+              ` : ''}
+            ` : `
+              <div class="ai-prep-empty">${t('點擊右上角「重新預測」載入明日備料建議', 'Tap Refresh Forecast to load tomorrow prep forecast')}</div>
+            `}
+          </div>
+        `;
+      })()}
+
       <div class="charts-grid" style="margin-bottom:12px;">
         <div class="chart-card">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
@@ -8593,6 +8758,69 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   if (state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(panel);
 }
 
+async function runAiTranslateStoreMenu(forceAll = false) {
+  if (!isMerchantSessionValidNow()) {
+    checkMerchantSecurityGate();
+    return;
+  }
+  if (state.aiMenuTranslating) return;
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (!store) return;
+
+  state.aiMenuTranslating = true;
+  renderMerchantSettingsPanel(store);
+
+  try {
+    const res = await fetch(GAS_URL, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'translateStoreMenuAi',
+        ...getMerchantAuthPayload(),
+        storeId: store.id,
+        forceAll: Boolean(forceAll)
+      })
+    });
+    const data = await res.json();
+    if (!data || !data.success) {
+      throw new Error((data && data.message) || t('AI 菜單翻譯失敗', 'AI menu translation failed'));
+    }
+
+    const translatedCount = Number(data.translatedCount) || 0;
+    const skippedCount = Number(data.skippedCount) || 0;
+
+    if (data.skipped || translatedCount === 0) {
+      showToast(t('全部菜單皆為最新翻譯（0 Token）', 'All menu items are already up to date (0 Token)'));
+    } else {
+      const byId = {};
+      (Array.isArray(data.items) ? data.items : []).forEach(it => {
+        if (it && it.id) byId[String(it.id)] = it;
+      });
+      (store.menus || []).forEach(m => {
+        const hit = byId[String(m.id)];
+        if (!hit) return;
+        if (hit.nameEn) m.nameEn = hit.nameEn;
+        if (hit.nameJa) m.nameJa = hit.nameJa;
+        if (hit.nameKo) m.nameKo = hit.nameKo;
+        if (hit.i18nHash) m.i18nHash = hit.i18nHash;
+      });
+      state.lastLocalStoreConfigUpdateTs = Date.now();
+      saveLocalStores(state.stores);
+      showToast(t(
+        `本次翻譯了 ${translatedCount} 項新／異動品項（其餘${skippedCount > 0 ? ` ${skippedCount} 項` : ''}沿用快取，節省 Token）`,
+        `Translated ${translatedCount} new/updated items (${skippedCount} cached, tokens saved)`
+      ));
+    }
+  } catch (err) {
+    showToast(err && err.message ? err.message : t('AI 菜單翻譯失敗，請稍後再試', 'AI translation failed'));
+  } finally {
+    state.aiMenuTranslating = false;
+    const latestStore = state.stores.find(s => s.id === state.merchantStoreId) || store;
+    renderMerchantSettingsPanel(latestStore);
+  }
+}
+
 // ==================== 6.4 店家整合設定中心 ====================
 function renderMerchantSettingsPanel(store) {
   const panel = document.getElementById('storePanel-settings');
@@ -8663,6 +8891,10 @@ function renderMerchantSettingsPanel(store) {
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('新增餐點', 'Add Menu Item', 'メニューを追加', '메뉴 추가')}</h3>
+            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)">
+              ${typeof mfIcon === 'function' ? mfIcon('globe') : ''}
+              <span>${state.aiMenuTranslating ? t('AI 翻譯中...', 'Translating...') : t('AI 一鍵翻譯菜單（英／日／韓）', 'AI Translate Menu (EN/JA/KO)')}</span>
+            </button>
           </div>
           ${(function () {
             const existingCats = getStoreExistingMenuCategories(store);
@@ -8775,6 +9007,7 @@ function renderMerchantSettingsPanel(store) {
                       ${m.soldOutGroup ? `<span class="mgr-menu-group-badge" title="${t('連動售完群組', 'Linked sold-out group')}">${escapeHtml(m.soldOutGroup)}</span>` : ''}
                       ${isSoldOut ? `<span class="sold-out-ribbon" style="${m.soldOutType === 'PERMANENT' ? 'background:#DC2626;' : 'background:#D97706;'}">${m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out of Stock', '長期品切', '장기 품절') : t('本日售完', 'Sold Out Today', '本日完売', '오늘 품절')}</span>` : (m.tag ? `<span data-dish-name="1" class="mgr-menu-tag-badge">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(m.tag) : m.tag))}</span>` : '')}
                       ${dLimit > 0 ? `<span class="mgr-menu-limit-badge">${t(`限量 ${dLimit} 份`, `Limit ${dLimit}`, `限定${dLimit}`, `한정 ${dLimit}`)}${m.remainingToday !== null && m.remainingToday !== undefined ? ` (${t('剩', 'Left', '残', '잔여')}:${m.remainingToday})` : ''}</span>` : ''}
+                      ${(m.nameEn && m.nameJa && m.nameKo) ? `<span class="mgr-menu-i18n-badge" title="${escapeHtml(`${m.nameEn} / ${m.nameJa} / ${m.nameKo}`)}">EN·JA·KO</span>` : ''}
                     </div>
                     <div data-dish-name="1" class="mgr-menu-name">${escapeHtml(trDishName(m))}</div>
                   </div>

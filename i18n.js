@@ -1085,13 +1085,22 @@ function trDishName(item) {
   const lang = getCurrentAppLang();
   const baseName = String(item.baseName || item.name || '').trim();
   if (lang !== 'zh-TW') {
-    if (item.nameEn && String(item.nameEn).trim()) {
-      return String(item.nameEn).trim();
+    if (lang === 'en') {
+      const enVal = String(item.nameEn || item.name_en || '').trim();
+      if (enVal) return enVal;
+    } else if (lang === 'ja') {
+      const jaVal = String(item.nameJa || item.name_ja || '').trim();
+      if (jaVal) return jaVal;
+    } else if (lang === 'ko') {
+      const koVal = String(item.nameKo || item.name_ko || '').trim();
+      if (koVal) return koVal;
     }
     const exact = I18N_DICTIONARY[baseName];
     if (exact) {
       return typeof exact === 'string' ? exact : (exact[lang] || exact.en || baseName);
     }
+    const fallbackEn = String(item.nameEn || item.name_en || '').trim();
+    if (fallbackEn) return fallbackEn;
   }
   return baseName;
 }
