@@ -1045,41 +1045,70 @@ function translateSystemText(rawText) {
   return orig;
 }
 
+function getActiveStoreI18nDict() {
+  if (typeof state === 'undefined' || !state || !Array.isArray(state.stores) || state.stores.length === 0) {
+    return null;
+  }
+  const targetId = state.routeMode === 'store'
+    ? (state.merchantStoreId || state.selectedStoreId)
+    : (state.selectedStoreId || state.merchantStoreId);
+  const activeStore = targetId
+    ? state.stores.find(st => st && String(st.id) === String(targetId))
+    : (state.stores.length === 1 ? state.stores[0] : null);
+  if (activeStore && activeStore.i18nDict && typeof activeStore.i18nDict === 'object' && !Array.isArray(activeStore.i18nDict)) {
+    return activeStore.i18nDict;
+  }
+  return null;
+}
+
+function lookupSingleTermTranslation(term, lang, storeDict) {
+  if (!term) return null;
+  // 1. 優先查詢當前店鋪專屬 AI 翻譯詞庫 (store.i18nDict)
+  if (storeDict && storeDict[term] && typeof storeDict[term] === 'object') {
+    const storeHit = storeDict[term];
+    const translated = String(storeHit[lang] || storeHit.en || '').trim();
+    if (translated) return translated;
+  }
+  // 2. 退回系統靜態詞庫 I18N_DICTIONARY
+  const exact = I18N_DICTIONARY[term];
+  if (exact) {
+    return typeof exact === 'string' ? exact : (exact[lang] || exact.en || term);
+  }
+  // 3. 退回系統短語表 UI_PHRASE_EXACT_MAP
+  const exactPhrase = UI_PHRASE_EXACT_MAP.get(term);
+  if (exactPhrase) {
+    const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
+    return exactPhrase[langIdx] || exactPhrase[1] || term;
+  }
+  return null;
+}
+
 function trTerm(rawStr) {
   const s = typeof stripEmoji === 'function' ? stripEmoji(rawStr) : String(rawStr || '').trim();
   const lang = getCurrentAppLang();
   if (!s || lang === 'zh-TW') return s;
-  const exact = I18N_DICTIONARY[s];
-  if (exact) {
-    return typeof exact === 'string' ? exact : (exact[lang] || exact.en || s);
-  }
-  const exactPhrase = UI_PHRASE_EXACT_MAP.get(s);
-  if (exactPhrase) {
-    const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
-    return exactPhrase[langIdx] || exactPhrase[1] || s;
-  }
+  const storeDict = getActiveStoreI18nDict();
+
+  const direct = lookupSingleTermTranslation(s, lang, storeDict);
+  if (direct) return direct;
+
   const qtyMatch = s.match(/^(.+?)\s*([×x]\s*\d+)$/i);
-  if (qtyMatch && I18N_DICTIONARY[qtyMatch[1].trim()]) {
-    const baseEntry = I18N_DICTIONARY[qtyMatch[1].trim()];
-    const baseTranslated = typeof baseEntry === 'string' ? baseEntry : (baseEntry[lang] || baseEntry.en || qtyMatch[1]);
-    return `${baseTranslated} ${qtyMatch[2].replace(/\s+/g, '')}`;
+  if (qtyMatch) {
+    const baseTranslated = lookupSingleTermTranslation(qtyMatch[1].trim(), lang, storeDict);
+    if (baseTranslated) return `${baseTranslated} ${qtyMatch[2].replace(/\s+/g, '')}`;
   }
-  // 逗號或頓號分隔的多重詞條（如「正常飯量、小辣」）：僅當所有段落皆可精確翻譯時才翻譯
+
+  // 逗號或頓號分隔的多重詞條（如「加蛋、不沙拉、不玉米」）：優先查 store.i18nDict，未命中再退回靜態詞庫
   if (/[、,]/.test(s)) {
     const parts = s.split(/[、,]/).map(p => p.trim()).filter(Boolean);
     if (parts.length > 1) {
       const translatedParts = parts.map(p => {
-        const ex = I18N_DICTIONARY[p];
-        if (ex) return typeof ex === 'string' ? ex : (ex[lang] || ex.en || p);
-        const ep = UI_PHRASE_EXACT_MAP.get(p);
-        if (ep) {
-          const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
-          return ep[langIdx] || ep[1] || p;
-        }
+        const hit = lookupSingleTermTranslation(p, lang, storeDict);
+        if (hit) return hit;
         const qm = p.match(/^(.+?)\s*([×x]\s*\d+)$/i);
-        if (qm && I18N_DICTIONARY[qm[1].trim()]) {
-          const be = I18N_DICTIONARY[qm[1].trim()];
-          return `${typeof be === 'string' ? be : (be[lang] || be.en)} ${qm[2].replace(/\s+/g, '')}`;
+        if (qm) {
+          const bt = lookupSingleTermTranslation(qm[1].trim(), lang, storeDict);
+          if (bt) return `${bt} ${qm[2].replace(/\s+/g, '')}`;
         }
         return null;
       });

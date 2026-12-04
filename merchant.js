@@ -8835,10 +8835,21 @@ async function runAiTranslateStoreMenu(forceAll = false) {
     }
 
     const translatedCount = Number(data.translatedCount) || 0;
+    const translatedTermsCount = Number(data.translatedTermsCount) || 0;
     const skippedCount = Number(data.skippedCount) || 0;
+    const skippedTermsCount = Number(data.skippedTermsCount) || 0;
 
-    if (data.skipped || translatedCount === 0) {
-      showToast(t('全部菜單皆為最新翻譯（0 Token）', 'All menu items are already up to date (0 Token)'));
+    if (data.i18nDict && typeof data.i18nDict === 'object' && !Array.isArray(data.i18nDict)) {
+      store.i18nDict = {
+        ...(store.i18nDict && typeof store.i18nDict === 'object' ? store.i18nDict : {}),
+        ...data.i18nDict
+      };
+    }
+
+    if (data.skipped || (translatedCount === 0 && translatedTermsCount === 0)) {
+      state.lastLocalStoreConfigUpdateTs = Date.now();
+      saveLocalStores(state.stores);
+      showToast(t('全部菜單與分類／客製選項皆為最新翻譯（0 Token）', 'All dishes, categories & options are already up to date (0 Token)'));
     } else {
       const byId = {};
       (Array.isArray(data.items) ? data.items : []).forEach(it => {
@@ -8855,15 +8866,18 @@ async function runAiTranslateStoreMenu(forceAll = false) {
       state.lastLocalStoreConfigUpdateTs = Date.now();
       saveLocalStores(state.stores);
       if (data.partial) {
-        const rem = Number(data.remainingCount) || 0;
+        const remTotal = (Number(data.remainingCount) || 0) + (Number(data.remainingTermsCount) || 0);
         showToast(t(
-          `已先存檔 ${translatedCount} 項翻譯，尚餘 ${rem} 項因 AI 尖峰忙碌暫停，請 5 秒後再按一次續翻`,
-          `Saved ${translatedCount} translations. ${rem} remaining due to peak AI traffic — click again in 5s to continue`
+          `已先存檔 ${translatedCount} 道菜名、${translatedTermsCount} 個客製詞彙，尚餘 ${remTotal} 項因 AI 尖峰忙碌暫停，請 5 秒後再按一次續翻`,
+          `Saved ${translatedCount} dishes & ${translatedTermsCount} option terms. ${remTotal} remaining — click again in 5s to continue`
         ));
       } else {
+        const cachedNote = (skippedCount > 0 || skippedTermsCount > 0)
+          ? `（沿用快取 ${skippedCount} 道菜、${skippedTermsCount} 個詞彙，節省 Token）`
+          : '';
         showToast(t(
-          `本次翻譯了 ${translatedCount} 項新／異動品項（其餘${skippedCount > 0 ? ` ${skippedCount} 項` : ''}沿用快取，節省 Token）`,
-          `Translated ${translatedCount} new/updated items (${skippedCount} cached, tokens saved)`
+          `已完成翻譯：${translatedCount} 道菜名、${translatedTermsCount} 個分類／客製詞彙${cachedNote}`,
+          `Translated ${translatedCount} dishes & ${translatedTermsCount} categories/options (${skippedCount} dishes, ${skippedTermsCount} terms cached)`
         ));
       }
     }

@@ -4863,6 +4863,9 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
         popularMenuIds: Array.isArray(cloudStore.popularMenuIds)
           ? cloudStore.popularMenuIds.map(id => String(id || '').trim()).filter(Boolean)
           : (localMatch && Array.isArray(localMatch.popularMenuIds) ? localMatch.popularMenuIds : []),
+        i18nDict: (cloudStore.i18nDict && typeof cloudStore.i18nDict === 'object' && !Array.isArray(cloudStore.i18nDict))
+          ? cloudStore.i18nDict
+          : ((localMatch && localMatch.i18nDict && typeof localMatch.i18nDict === 'object' && !Array.isArray(localMatch.i18nDict)) ? localMatch.i18nDict : {}),
         menus: Array.isArray(cloudStore.menus)
           ? cloudStore.menus.map(cm => {
               const localMenu = localMatch && Array.isArray(localMatch.menus)
