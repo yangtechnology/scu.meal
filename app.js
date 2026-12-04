@@ -4191,7 +4191,11 @@ function showToast(msg) {
   try {
     const tEl = document.getElementById('toast');
     if (!tEl) return;
-    tEl.innerText = safeTranslateUiText(msg);
+    let displayMsg = String(msg == null ? '' : msg);
+    if (displayMsg.includes('{') && /"error"|UNAVAILABLE|HTTP_503|HTTP_429|RESOURCE_EXHAUSTED/i.test(displayMsg)) {
+      displayMsg = 'AI 服務目前尖峰忙碌中，請 5 秒後再試';
+    }
+    tEl.innerText = safeTranslateUiText(displayMsg);
     tEl.style.display = 'block';
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { tEl.style.display = 'none'; }, 3500);

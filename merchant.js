@@ -7944,6 +7944,45 @@ function exportStoreAnalyticsCsv() {
   showToast(`${t(`已匯出會計報表（共 ${orders.length} 筆）`, `Exported ${orders.length} orders CSV`)}`);
 }
 
+function formatFriendlyAiError(rawMsg, fallbackMsg) {
+  const fallback = fallbackMsg || t('AI 服務目前尖峰忙碌中，請 5 秒後再試', 'AI service is busy right now. Please try again in 5 seconds.');
+  const raw = String(rawMsg || '').trim();
+  if (!raw) return fallback;
+  const upper = raw.toUpperCase();
+  if (
+    upper.includes('503') ||
+    upper.includes('429') ||
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('RESOURCE_EXHAUSTED') ||
+    upper.includes('OVERLOAD') ||
+    upper.includes('HIGH DEMAND') ||
+    upper.includes('RATE LIMIT')
+  ) {
+    return t('AI 服務目前尖峰忙碌中，請 5 秒後再試', 'AI service is busy right now. Please try again in 5 seconds.');
+  }
+  if (upper.includes('404') || upper.includes('NOT_FOUND') || upper.includes('NO LONGER AVAILABLE')) {
+    return t('AI 模型暫時無法使用，請稍後再試', 'AI model temporarily unavailable. Please try again later.');
+  }
+  if (upper.includes('FAILED TO FETCH') || upper.includes('NETWORKERROR') || upper.includes('LOAD FAILED')) {
+    return t('網路連線異常，請稍後再試', 'Network error. Please try again later.');
+  }
+  // 避免把後端或 Google 回傳的整段 JSON 印在 toast 上
+  if ((raw.includes('{') && raw.includes('"')) || raw.length > 110) {
+    return fallback;
+  }
+  return raw;
+}
+
+function formatAiForecastEngineLabel(fc) {
+  if (!fc) return t('規則引擎', 'Rule Engine');
+  if (fc.modelLabel) return String(fc.modelLabel);
+  const code = String(fc.engine || '').toUpperCase();
+  if (code === 'GEMINI_2_5_FLASH_LITE') return 'Gemini 2.5 Flash-Lite';
+  if (code === 'GEMINI_3_FLASH_PREVIEW') return 'Gemini 3 Flash Preview';
+  if (code.startsWith('GEMINI_')) return 'Gemini 3.5 Flash-Lite';
+  return t('規則引擎', 'Rule Engine');
+}
+
 async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
   if (!storeId || !isMerchantSessionValidNow()) return;
   const reqSeq = (state.aiPrepForecastReqSeq || 0) + 1;
@@ -7985,23 +8024,31 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
         showToast(t('已重新產生明日 AI 備料預測！', 'Refreshed tomorrow AI prep forecast!'));
       }
     } else {
+      const friendlyErr = formatFriendlyAiError(
+        data && data.message,
+        t('AI 服務目前尖峰忙碌中，請 5 秒後再試', 'AI service is busy right now. Please try again in 5 seconds.')
+      );
       state.aiPrepForecast = {
         storeId,
         loading: false,
-        error: (data && data.message) ? String(data.message) : t('無法載入 AI 備料預測', 'Failed to load AI prep forecast'),
+        error: friendlyErr,
         data: prevData
       };
-      if (forceRefresh) showToast(state.aiPrepForecast.error);
+      if (forceRefresh) showToast(friendlyErr);
     }
   } catch (e) {
     if (state.aiPrepForecastReqSeq !== reqSeq) return;
+    const friendlyErr = formatFriendlyAiError(
+      e && e.message,
+      t('網路連線異常，暫無法載入 AI 備料預測', 'Network error loading AI prep forecast')
+    );
     state.aiPrepForecast = {
       storeId,
       loading: false,
-      error: t('網路連線異常，暫無法載入 AI 備料預測', 'Network error loading AI prep forecast'),
+      error: friendlyErr,
       data: prevData
     };
-    if (forceRefresh) showToast(state.aiPrepForecast.error);
+    if (forceRefresh) showToast(friendlyErr);
   }
 
   const store = state.stores.find(s => s.id === state.merchantStoreId);
@@ -8473,7 +8520,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                 <span class="ai-prep-title">${ic('sparkles')} ${t('AI 智慧備料預測', 'AI Smart Prep Forecast', 'AI仕込み予測', 'AI 스마트 준비 예측')}</span>
                 ${fc ? `
                   <span class="ai-prep-engine-pill ${fc.fromCache ? 'cached' : ''}">
-                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : (String(fc.engine || '').startsWith('GEMINI_') ? 'Gemini 3.5 Flash-Lite' : t('規則引擎', 'Rule Engine'))}
+                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : escapeHtml(formatAiForecastEngineLabel(fc))}
                   </span>
                 ` : ''}
               </div>
@@ -8807,13 +8854,24 @@ async function runAiTranslateStoreMenu(forceAll = false) {
       });
       state.lastLocalStoreConfigUpdateTs = Date.now();
       saveLocalStores(state.stores);
-      showToast(t(
-        `本次翻譯了 ${translatedCount} 項新／異動品項（其餘${skippedCount > 0 ? ` ${skippedCount} 項` : ''}沿用快取，節省 Token）`,
-        `Translated ${translatedCount} new/updated items (${skippedCount} cached, tokens saved)`
-      ));
+      if (data.partial) {
+        const rem = Number(data.remainingCount) || 0;
+        showToast(t(
+          `已先存檔 ${translatedCount} 項翻譯，尚餘 ${rem} 項因 AI 尖峰忙碌暫停，請 5 秒後再按一次續翻`,
+          `Saved ${translatedCount} translations. ${rem} remaining due to peak AI traffic — click again in 5s to continue`
+        ));
+      } else {
+        showToast(t(
+          `本次翻譯了 ${translatedCount} 項新／異動品項（其餘${skippedCount > 0 ? ` ${skippedCount} 項` : ''}沿用快取，節省 Token）`,
+          `Translated ${translatedCount} new/updated items (${skippedCount} cached, tokens saved)`
+        ));
+      }
     }
   } catch (err) {
-    showToast(err && err.message ? err.message : t('AI 菜單翻譯失敗，請稍後再試', 'AI translation failed'));
+    showToast(formatFriendlyAiError(
+      err && err.message,
+      t('AI 服務目前尖峰忙碌中，請 5 秒後再試', 'AI service is busy right now. Please try again in 5 seconds.')
+    ));
   } finally {
     state.aiMenuTranslating = false;
     const latestStore = state.stores.find(s => s.id === state.merchantStoreId) || store;
