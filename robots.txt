@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /order/
+Disallow: /store/
+Disallow: /board/
+
+Sitemap: https://mealflow-scu.yangtechnology.com/sitemap.xml
