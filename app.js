@@ -1336,7 +1336,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.21`;
+    script.src = `${base}merchant.js?v=26.22`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -2137,21 +2137,33 @@ function normalizeMenuItem(m, fallbackStoreId) {
   delete opts.__tileColor;
   delete opts.__sortOrder;
   delete opts.__dailyLimit;
+  const rawNameI18nObj = (m.nameI18n && typeof m.nameI18n === 'object' && !Array.isArray(m.nameI18n))
+    ? { ...m.nameI18n }
+    : ((opts.__nameI18n && typeof opts.__nameI18n === 'object' && !Array.isArray(opts.__nameI18n)) ? { ...opts.__nameI18n } : {});
   delete opts.__nameEn;
+  delete opts.__nameI18n;
   delete opts.__description;
   delete opts.__dietaryTags;
   delete opts.__soldOutType;
   delete opts.__soldOutDate;
   delete opts.__soldOutGroup;
 
+  const cleanNameEn = String(m.nameEn || m.name_en || rawNameI18nObj.en || '').trim();
+  const cleanNameJa = String(m.nameJa || m.name_ja || rawNameI18nObj.ja || '').trim();
+  const cleanNameKo = String(m.nameKo || m.name_ko || rawNameI18nObj.ko || '').trim();
+  if (cleanNameEn && !rawNameI18nObj.en) rawNameI18nObj.en = cleanNameEn;
+  if (cleanNameJa && !rawNameI18nObj.ja) rawNameI18nObj.ja = cleanNameJa;
+  if (cleanNameKo && !rawNameI18nObj.ko) rawNameI18nObj.ko = cleanNameKo;
+
   return {
     id: itemId,
     storeId: storeIdStr,
     category: catStr || '招牌主餐',
     name: nameStr,
-    nameEn: String(m.nameEn || m.name_en || '').trim(),
-    nameJa: String(m.nameJa || m.name_ja || '').trim(),
-    nameKo: String(m.nameKo || m.name_ko || '').trim(),
+    nameEn: cleanNameEn,
+    nameJa: cleanNameJa,
+    nameKo: cleanNameKo,
+    nameI18n: rawNameI18nObj,
     i18nHash: String(m.i18nHash || m.i18n_hash || '').trim(),
     description: rawDesc,
     dietaryTags: rawDietary.map(x => String(x || '').trim().toUpperCase()).filter(Boolean),
@@ -4871,11 +4883,22 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
               const localMenu = localMatch && Array.isArray(localMatch.menus)
                 ? localMatch.menus.find(lm => String(lm.id) === String(cm.id))
                 : null;
+              const mergedNameI18n = {
+                ...((localMenu && localMenu.nameI18n && typeof localMenu.nameI18n === 'object') ? localMenu.nameI18n : {}),
+                ...((cm.nameI18n && typeof cm.nameI18n === 'object' && !Array.isArray(cm.nameI18n)) ? cm.nameI18n : {})
+              };
+              const nextNameEn = String(cm.nameEn ?? cm.name_en ?? mergedNameI18n.en ?? (localMenu && localMenu.nameEn) ?? '').trim();
+              const nextNameJa = String(cm.nameJa ?? cm.name_ja ?? mergedNameI18n.ja ?? (localMenu && localMenu.nameJa) ?? '').trim();
+              const nextNameKo = String(cm.nameKo ?? cm.name_ko ?? mergedNameI18n.ko ?? (localMenu && localMenu.nameKo) ?? '').trim();
+              if (nextNameEn && !mergedNameI18n.en) mergedNameI18n.en = nextNameEn;
+              if (nextNameJa && !mergedNameI18n.ja) mergedNameI18n.ja = nextNameJa;
+              if (nextNameKo && !mergedNameI18n.ko) mergedNameI18n.ko = nextNameKo;
               return {
                 ...cm,
-                nameEn: String(cm.nameEn ?? cm.name_en ?? (localMenu && localMenu.nameEn) ?? '').trim(),
-                nameJa: String(cm.nameJa ?? cm.name_ja ?? (localMenu && localMenu.nameJa) ?? '').trim(),
-                nameKo: String(cm.nameKo ?? cm.name_ko ?? (localMenu && localMenu.nameKo) ?? '').trim(),
+                nameEn: nextNameEn,
+                nameJa: nextNameJa,
+                nameKo: nextNameKo,
+                nameI18n: mergedNameI18n,
                 i18nHash: String(cm.i18nHash ?? cm.i18n_hash ?? (localMenu && localMenu.i18nHash) ?? '').trim(),
                 soldOut: cm.soldOut !== undefined ? Boolean(cm.soldOut) : Boolean(localMenu && localMenu.soldOut)
               };
@@ -6786,11 +6809,23 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
 
   const icBanner = typeof mfIcon === 'function' ? mfIcon : () => '';
   const ci = state.campusInsights && typeof state.campusInsights === 'object' ? state.campusInsights : null;
-  const aiContextStripHtml = (ci && ci.bannerText) ? `
+  const curInsightLang = (typeof getCurrentAppLang === 'function' ? getCurrentAppLang() : (state.lang || 'zh-TW'));
+  const ciLangPack = (ci && curInsightLang !== 'zh-TW' && ci.i18n && ci.i18n[curInsightLang]) ? ci.i18n[curInsightLang] : null;
+  const ciMoodText = (ciLangPack && ciLangPack.moodTag) || (ci && ci.moodTag) || t('今日推薦', 'Today\'s Pick', '今日のおすすめ', '오늘의 추천');
+  const ciBannerText = (ciLangPack && ciLangPack.bannerText) || (ci && ci.bannerText) || '';
+  const ciWeatherCond = (ciLangPack && ciLangPack.weatherConditionLabel)
+    || (ci && ci.weather && ci.weather.today && ci.weather.today.conditionLabelI18n && ci.weather.today.conditionLabelI18n[curInsightLang])
+    || (ci && ci.weather && ci.weather.today && ci.weather.today.conditionLabel)
+    || '';
+  const ciCalendarLabel = (ciLangPack && ciLangPack.calendarLabel)
+    || (ci && ci.calendar && ci.calendar.today && ci.calendar.today.labelI18n && ci.calendar.today.labelI18n[curInsightLang])
+    || (ci && ci.calendar && ci.calendar.today && ci.calendar.today.label)
+    || '';
+  const aiContextStripHtml = (ci && ciBannerText) ? `
     <div class="ai-context-strip">
-      <span class="ai-context-mood">${icBanner('sparkles')} ${escapeHtml(ci.moodTag || t('今日推薦', 'Today\'s Pick'))}</span>
-      <span class="ai-context-text">${escapeHtml(ci.bannerText)}</span>
-      ${ci.weather && ci.weather.today ? `<span class="ai-context-meta">${escapeHtml(ci.weather.today.conditionLabel || '')} ${ci.weather.today.tempCurrent}°C${ci.calendar && ci.calendar.today && ci.calendar.today.label ? ` · ${escapeHtml(ci.calendar.today.label)}` : ''}</span>` : ''}
+      <span class="ai-context-mood">${icBanner('sparkles')} ${escapeHtml(ciMoodText)}</span>
+      <span class="ai-context-text">${escapeHtml(ciBannerText)}</span>
+      ${ci.weather && ci.weather.today ? `<span class="ai-context-meta">${escapeHtml(ciWeatherCond)} ${ci.weather.today.tempCurrent}°C${ciCalendarLabel ? ` · ${escapeHtml(ciCalendarLabel)}` : ''}</span>` : ''}
     </div>
   ` : '';
 
@@ -6878,7 +6913,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
       ${Array.isArray(store.comboDiscounts) && store.comboDiscounts.some(r => r && r.active !== false) ? `
         <div style="margin-top:8px; background:#ECFDF5; border:1px solid #A7F3D0; color:#065F46; padding:7px 11px; border-radius:10px; font-size:0.78rem; font-weight:850; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
           <span>${t('組合優惠：', 'Combo Deals: ', 'セット割引：', '세트 할인: ')}</span>
-          ${store.comboDiscounts.filter(r => r && r.active !== false).map(r => `<span style="background:#FFFFFF; border:1px solid #6EE7B7; padding:2px 8px; border-radius:999px; font-size:0.74rem;"><span data-dish-name="1">${escapeHtml(r.name || `${r.matchA} + ${r.matchB}`)}</span> ${t(`折 $${r.discountAmount}`, `-$${r.discountAmount}`, `$${r.discountAmount}引き`, `$${r.discountAmount} 할인`)}</span>`).join('')}
+          ${store.comboDiscounts.filter(r => r && r.active !== false).map(r => `<span style="background:#FFFFFF; border:1px solid #6EE7B7; padding:2px 8px; border-radius:999px; font-size:0.74rem;">${escapeHtml(trTerm(r.name || `${r.matchA} + ${r.matchB}`))} ${t(`折 $${r.discountAmount}`, `-$${r.discountAmount}`, `$${r.discountAmount}引き`, `$${r.discountAmount} 할인`)}</span>`).join('')}
         </div>
       ` : ''}
 
@@ -7852,27 +7887,18 @@ function computeCartAiUpsellItems(store, cartItems) {
 
   // 1. 依標題文案優先對齊推薦順序
   if (wantDrinkFirst && drinkPool.length > 0) {
-    // 標題提到飲品／飲料／冰涼／解渴：優先把飲料類排在前面（挑 1～2 項），剩餘名額再補真正的小菜或酥炸點心
-    const hasOtherPool = sidePool.length > 0 || soupPool.length > 0 || (!hasMain && mainPool.length > 0);
-    const frontDrinkQuota = hasOtherPool ? (hasDrink ? 1 : Math.min(2, drinkPool.length)) : 3;
-    for (let i = 0; i < drinkPool.length && picked.length < frontDrinkQuota; i++) {
-      tryPush(drinkPool[i].m);
-    }
+    // 標題提到飲品／飲料／冰涼／解渴：直接優先從飲料池填滿最多 3 項，飲料不足 3 項才補小菜／湯品
+    for (const entry of drinkPool) tryPush(entry.m);
     for (const entry of sidePool) tryPush(entry.m);
     for (const entry of soupPool) tryPush(entry.m);
-    for (const entry of drinkPool) tryPush(entry.m);
     if (!hasMain) {
       for (const entry of mainPool) tryPush(entry.m);
     }
   } else if (wantSoupFirst && soupPool.length > 0) {
-    const hasOtherPool = sidePool.length > 0 || drinkPool.length > 0 || (!hasMain && mainPool.length > 0);
-    const frontSoupQuota = hasOtherPool ? (hasSoup ? 1 : Math.min(2, soupPool.length)) : 3;
-    for (let i = 0; i < soupPool.length && picked.length < frontSoupQuota; i++) {
-      tryPush(soupPool[i].m);
-    }
+    // 標題提到熱湯／湯品／暖胃：直接優先從湯品池填滿最多 3 項，不足 3 項再補小菜／飲品
+    for (const entry of soupPool) tryPush(entry.m);
     for (const entry of sidePool) tryPush(entry.m);
     for (const entry of drinkPool) tryPush(entry.m);
-    for (const entry of soupPool) tryPush(entry.m);
     if (!hasMain) {
       for (const entry of mainPool) tryPush(entry.m);
     }
@@ -8130,7 +8156,7 @@ function updateCartUI() {
     if (evalPromo.comboDiscount > 0 && Array.isArray(evalPromo.comboAppliedRules) && evalPromo.comboAppliedRules.length > 0) {
       promoNoticeHtml += evalPromo.comboAppliedRules.map(cr => `
         <div class="cart-promo-strip ok">
-          <span>${typeof mfIcon === 'function' ? mfIcon('gift') + ' ' : ''}${escapeHtml(cr.name)}${cr.pairs > 1 ? ` ×${cr.pairs}` : ''}</span>
+          <span>${typeof mfIcon === 'function' ? mfIcon('gift') + ' ' : ''}${escapeHtml(trTerm(cr.name))}${cr.pairs > 1 ? ` ×${cr.pairs}` : ''}</span>
           <strong>-NT$ ${cr.amount}</strong>
         </div>
       `).join('');
@@ -8138,9 +8164,13 @@ function updateCartUI() {
 
     const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
     const upsellItems = !isStorePausedCart ? computeCartAiUpsellItems(store, state.cartItems) : [];
-    const upsellTitle = (state.campusInsights && state.campusInsights.cartUpsellHint)
-      ? state.campusInsights.cartUpsellHint
-      : t('AI 推薦加點', 'Recommended Add-ons', 'おすすめ追加', 'AI 추천 추가');
+    const cartCurLang = (typeof getCurrentAppLang === 'function' ? getCurrentAppLang() : (state.lang || 'zh-TW'));
+    const cartCiPack = (state.campusInsights && cartCurLang !== 'zh-TW' && state.campusInsights.i18n && state.campusInsights.i18n[cartCurLang])
+      ? state.campusInsights.i18n[cartCurLang]
+      : null;
+    const upsellTitle = (cartCiPack && cartCiPack.cartUpsellHint)
+      || (state.campusInsights && state.campusInsights.cartUpsellHint)
+      || t('AI 推薦加點', 'Recommended Add-ons', 'おすすめ追加', 'AI 추천 추가');
     const cartUpsellHtml = upsellItems.length > 0 ? `
       <div class="cart-upsell-section">
         <div class="cart-upsell-head">

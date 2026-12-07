@@ -1,7 +1,11 @@
 // =========================================================================
-// MealFlow v25.0 — 結構化 4 語系精準翻譯核心引擎 (zh-TW / en / ja / ko)
-// 徹底移除貪婪子字串切碎替換，僅採結構化 t() + 整句精確查表 + 完整樣式比對，零中英夾雜！
+// MealFlow v26.22 — 結構化 8 語系精準翻譯核心引擎
+// (zh-TW / en / ja / ko / fr / ms / vi / id)
+// 保留 t(zh, en, ja, ko) 向下相容，並以 EXTRA_UI_LOCALES 與動態樣式支援 fr/ms/vi/id！
 // =========================================================================
+
+const SUPPORTED_APP_LANGS = ['zh-TW', 'en', 'ja', 'ko', 'fr', 'ms', 'vi', 'id'];
+const EXTRA_APP_LANGS = ['fr', 'ms', 'vi', 'id'];
 
 function getCurrentAppLang() {
   try {
@@ -12,12 +16,1488 @@ function getCurrentAppLang() {
   }
 }
 
+// 4 種新增外語的學生端完整 UI 精準查表（法文 fr / 馬來文 ms / 越南文 vi / 印尼文 id）
+const EXTRA_UI_LOCALES = {
+  fr: {
+    // 頂部導覽與大廳
+    '系統入口導覽': 'Portail',
+    '線上點餐系統': 'Commande en ligne',
+    '店家櫃檯收銀與營運中心': 'POS & Gestion magasin',
+    '訂單專屬追蹤憑證': 'Ticket de retrait',
+    '顧客即時取餐叫號大螢幕看板': 'Écran d’appel en direct',
+    '我的訂單 / 查單': 'Mes commandes',
+    '我的訂單': 'Mes commandes',
+    '綁定取餐通知': 'Alertes retrait',
+    '綁定通知': 'Alertes',
+    '已同步': 'Synchronisé',
+    '同步中...': 'Synchronisation...',
+    '連線中': 'Connexion...',
+    '離線模式': 'Hors ligne',
+    '同步失敗(點此重試)': 'Échec sync (Réessayer)',
+    '最後同步時間': 'Dernière sync',
+    '雙溪校區': 'Campus Waishuangxi',
+    '城中校區': 'Campus Centre-ville',
+    '全部櫃位': 'Tous',
+    '免排隊': 'Rapide',
+    '離峰優惠': 'Offres',
+    '查單': 'Suivi',
+    '選餐助手': 'Conseiller IA',
+    '叫號看板': 'Écran d’appel',
+    '學生掃碼點餐入口': 'Commande mobile étudiant',
+    '學生掃碼點餐端': 'Commande mobile étudiant',
+    '進入學生掃碼點餐 ➔': 'Commander maintenant ➔',
+    '商用全螢幕平板收銀': 'Caisse POS tablette',
+    '進入店家營運中心 ➔': 'Ouvrir le POS ➔',
+    '開啟電視投屏大看板 ➔': 'Ouvrir l’écran TV ➔',
+    // 餐廳與菜單
+    '全部': 'Tout',
+    '搜尋餐點名稱或分類...': 'Rechercher un plat ou une catégorie...',
+    '搜尋餐點': 'Rechercher',
+    '關閉搜尋': 'Fermer',
+    '顯示全部餐點': 'Voir tout le menu',
+    '此餐廳目前尚無供應品項': 'Aucun plat disponible pour le moment',
+    '目前無符合篩選條件的餐廳': 'Aucun restaurant correspondant',
+    '人氣必點': 'Les plus populaires',
+    '今日推薦': 'Choix du jour',
+    '常點快選': 'Recommander vite',
+    'AI 選餐助手': 'Conseiller IA',
+    '返回餐廳列表': 'Restaurants',
+    '專屬門市掃碼點餐': 'Commande sur place',
+    '組合優惠：': 'Menus promo : ',
+    '離峰優惠：': 'Offre : ',
+    '午休': 'Pause',
+    '營業中': 'Ouvert',
+    '正常營業中': 'Ouvert',
+    '暫停營業': 'Fermé temp.',
+    '暫停營業中': 'Magasin en pause',
+    '本店暫停營業中': 'Magasin en pause',
+    '今日公休 (可預訂)': 'Repos (Précommande)',
+    '今日已打烊 (可預訂)': 'Fermé (Précommande)',
+    '今日已打烊': 'Fermé',
+    '開放預訂取餐': 'Précommande ouverte',
+    '暫停點餐與預訂': 'Commandes en pause',
+    '本店目前暫停營業中（暫停現場點餐與預訂服務），僅供瀏覽菜單。': 'Ce comptoir est temporairement fermé. Menu en consultation uniquement.',
+    '目前已打烊／非立即出餐時段，可加入購物車選擇「預訂取餐」': 'Fermé pour retrait immédiat. Vous pouvez précommander pour un créneau ultérieur !',
+    '＋ 加入': '+ Ajouter',
+    '加入': 'Ajouter',
+    '＋ 再選一份': '+ Ajouter un autre',
+    '選規格': 'Options',
+    '已售罄': 'Épuisé',
+    '售罄': 'Épuisé',
+    '本日售完': 'Épuisé aujourd’hui',
+    '本日已售完': 'Épuisé aujourd’hui',
+    '長期缺貨': 'Rupture de stock',
+    '暫停點餐': 'Indisponible',
+    '今日限量已售罄（明日自動補貨）': 'Quota journalier épuisé (retour demain)',
+    '暫時缺貨（待廠商補貨）': 'Temporairement en rupture de stock',
+    '改點他店 ➔': 'Changer ➔',
+    '尖峰排隊偵測・智慧分流建議': 'Alerte file d’attente',
+    '領優惠免排隊點餐 ➔': 'Commander maintenant ➔',
+    // 分類與常見客製詞彙
+    '飯捲類': 'Kimbap & Rouleaux',
+    '海苔飯捲類': 'Kimbap',
+    '蔥抓餅類': 'Crêpes à l’oignon',
+    '抓餅類': 'Crêpes à l’oignon',
+    '酥炸類': 'Fritures croustillantes',
+    '炸物類': 'Fritures',
+    '點心類': 'Encas',
+    '湯品類': 'Soupes',
+    '湯類': 'Soupes',
+    '飲品類': 'Boissons',
+    '飲料類': 'Boissons',
+    '飲料': 'Boissons',
+    '飲品': 'Boissons',
+    '冷飲類': 'Boissons froides',
+    '熱飲類': 'Boissons chaudes',
+    '茶飲類': 'Thés',
+    '咖啡類': 'Cafés',
+    '麵類': 'Nouilles',
+    '麵食類': 'Nouilles',
+    '飯類': 'Plats de riz',
+    '便當類': 'Bentos',
+    '主餐類': 'Plats principaux',
+    '主食類': 'Plats principaux',
+    '套餐類': 'Menus complets',
+    '小菜類': 'Accompagnements',
+    '單點': 'À la carte',
+    '單點類': 'À la carte',
+    '加點類': 'Suppléments',
+    '輕食類': 'Plats légers',
+    '素食類': 'Végétarien',
+    '其他': 'Autres',
+    '招牌主餐': 'Plats signature',
+    '主廚推薦': 'Choix du chef',
+    '必點人氣': 'Populaire',
+    '招牌必點': 'Signature',
+    '新上市': 'Nouveau',
+    '限定': 'Limité',
+    '人氣加料': 'Suppléments',
+    '加料': 'Suppléments',
+    '客製': 'Personnaliser',
+    '辣度選擇': 'Niveau d’épices',
+    '不辣': 'Non épicé',
+    '微辣': 'Légèrement épicé',
+    '小辣': 'Peu épicé',
+    '中辣': 'Moyennement épicé',
+    '大辣': 'Très épicé',
+    '甜度': 'Sucre',
+    '甜度調整': 'Niveau de sucre',
+    '正常甜': 'Sucre normal',
+    '少糖': 'Moins de sucre',
+    '微糖': 'Peu sucré',
+    '無糖': 'Sans sucre',
+    '冰塊': 'Glaçons',
+    '冰塊調整': 'Niveau de glace',
+    '正常冰': 'Glace normale',
+    '少冰': 'Moins de glace',
+    '微冰': 'Peu de glace',
+    '去冰': 'Sans glace',
+    '溫熱': 'Chaud',
+    '加起司': 'Supplément fromage',
+    '加九層': 'Supplément basilic',
+    '加九層塔': 'Supplément basilic thaï',
+    '加薯餅': 'Supplément galette de pomme de terre',
+    '加卡拉': 'Supplément poulet croustillant',
+    '不醬油': 'Sans sauce soja',
+    '不胡椒': 'Sans poivre',
+    '不要蔥花': 'Sans ciboule',
+    '免醬料': 'Sans sauce',
+    '原味胡椒': 'Sel & Poivre',
+    '主食份量': 'Portion de riz',
+    '正常飯量': 'Riz normal',
+    '飯少(減醣)': 'Moins de riz',
+    '大盛加飯': 'Supplément riz',
+    '麵條份量': 'Portion de nouilles',
+    '加麵大碗': 'Supplément nouilles',
+    // 規格彈窗
+    '基本價格': 'Prix de base',
+    '可選數量加購': 'Quantité au choix',
+    '必選單選': 'Obligatoire',
+    '可多選': 'Optionnel',
+    '單品客製備註（選填，例如：不要蔥、醬料分開、去冰）': 'Note sur le plat (facultatif)',
+    '僅針對此道餐點之特別需求...': 'Demande particulière pour ce plat...',
+    '儲存變更': 'Enregistrer',
+    '確認加入': 'Ajouter au panier',
+    '請完成必選項目': 'Veuillez sélectionner les options obligatoires',
+    // 購物車與結帳
+    '查看購物車': 'Voir le panier',
+    '購物車': 'Panier',
+    '購物車目前沒有餐點': 'Votre panier est vide',
+    '去挑選餐點': 'Voir le menu',
+    '前往挑選餐點': 'Voir le menu',
+    '確認餐點': 'Vérifier',
+    '取餐與付款': 'Retrait & Paiement',
+    '取餐付款': 'Paiement',
+    '請檢查以下資訊': 'Vérifiez votre commande',
+    '備註': 'Note',
+    '改規格': 'Modifier',
+    '刪除': 'Supprimer',
+    '移除': 'Retirer',
+    '清空': 'Vider',
+    '完成': 'Terminé',
+    '輸入單品備註（如：不要蔥、醬分開）': 'Note (ex. sans ciboule)',
+    '不需贈品': 'Ignoré',
+    'AI 推薦加點': 'Ajouts recommandés',
+    '需要免洗餐具': 'Couverts jetables',
+    '一次性免洗餐具': 'Couverts jetables',
+    '免費': 'Gratuit',
+    '用餐方式': 'Mode de repas',
+    '內用': 'Sur place',
+    '內用自取': 'Sur place',
+    '外帶': 'À emporter',
+    '外帶自取': 'À emporter',
+    '外帶 +$1': 'À emporter +$1',
+    '裝同一袋': 'Un seul sac',
+    '分開裝': 'Sacs séparés',
+    '總計': 'Total',
+    '總計金額': 'Total',
+    '餐點小計': 'Sous-total',
+    '外帶盒': 'Boîte à emporter',
+    '免洗餐具': 'Couverts',
+    '優惠折抵': 'Remise',
+    '櫃檯手動折讓': 'Remise comptoir',
+    '下一步 · 去結帳 ➔': 'Suivant · Payer ➔',
+    '返回': 'Retour',
+    '取餐時間': 'Heure de retrait',
+    '立即製作': 'Préparer maintenant',
+    '預訂取餐': 'Précommande',
+    '日期': 'Date',
+    '時段': 'Créneau',
+    '手機號碼': 'Numéro de mobile',
+    '請輸入完整手機號碼，例如：0912345678': 'Entrez votre numéro (ex. 0912345678)',
+    '必填': 'Obligatoire',
+    '選填': 'Facultatif',
+    '付款方式': 'Mode de paiement',
+    '現金／現場付款': 'Espèces / Au comptoir',
+    '現場付現或掃立牌 LINE Pay': 'Espèces ou QR LINE Pay au comptoir',
+    '取餐時於櫃檯付款': 'Payer au comptoir au retrait',
+    '現場櫃檯付現': 'Espèces au comptoir',
+    '現場現金': 'Espèces',
+    '取餐付現': 'Espèces au retrait',
+    '線上 LINE Pay': 'LINE Pay en ligne',
+    '立即線上付款，免排隊結帳': 'Payer en ligne maintenant',
+    '內用餐後結帳': 'Payer après le repas',
+    '用餐完畢後至櫃檯結帳': 'Payer au comptoir après le repas',
+    '備註 / 統一編號 / 優惠碼': 'Note / N° fiscal / Code promo',
+    '備註 / 統一編號': 'Note / N° fiscal',
+    '收合': 'Masquer',
+    '展開': 'Afficher',
+    '新增': 'Ajouter',
+    '已填寫': 'Ajouté',
+    '訂單備註': 'Note de commande',
+    '例：飯少、湯分開、不要蔥': 'Ex. moins de riz, sauce à part',
+    '統一編號（8 碼）': 'N° fiscal Taïwan (8 chiffres)',
+    '統編': 'N° fiscal',
+    '優惠碼': 'Code promo',
+    '輸入優惠碼': 'Entrer le code',
+    '套用': 'Appliquer',
+    '訂單傳送中...': 'Envoi en cours...',
+    '訂單傳送中，請勿重複點擊...': 'Envoi de la commande, veuillez patienter...',
+    '確認送出訂單': 'Valider la commande',
+    '確認餐點並送出訂單': 'Valider la commande',
+    'LINE Pay 付款': 'Paiement LINE Pay',
+    '點擊下方按鈕將跳轉至 LINE Pay 完成付款': 'Appuyez ci-dessous pour payer via LINE Pay',
+    '前往付款': 'Payer maintenant',
+    '改用現場櫃檯付現': 'Payer en espèces au retrait',
+    // 我的訂單與查單
+    '跨裝置找回訂單（防偽核銷碼 或 取餐號 + 手機末 3 碼）': 'Retrouver une commande (Code 6 car. ou N° + 3 derniers chiffres)',
+    '輸入 6 碼防偽碼或取餐號': 'Code 6 car. ou N° retrait',
+    '6碼防偽碼 或 4碼取餐號': 'Code 6 car. ou N° retrait',
+    '防偽核銷碼 或 4碼取餐號': 'Code de vérification ou N° retrait',
+    '手機末 3 碼': '3 derniers chiffres tél.',
+    '手機末 3 碼（使用取餐號查詢時填寫）': '3 derniers chiffres du téléphone',
+    '驗證找回': 'Rechercher',
+    '立即驗證並找回取餐單': 'Retrouver ma commande',
+    '目前本機尚無進行中或歷史點餐紀錄': 'Aucune commande sur cet appareil',
+    '若使用其他裝置點餐，可於上方輸入防偽核銷碼或取餐號找回。': 'Commandé sur un autre appareil ? Saisissez votre code ci-dessus.',
+    '查看憑證 →': 'Ticket →',
+    '查看取餐單 ➔': 'Ticket ➔',
+    '開啟訂單匣 ➔': 'Mes commandes ➔',
+    '點此查看憑證': 'Voir le ticket',
+    '已取消': 'Annulée',
+    '可取餐': 'Prête',
+    '製作中': 'En préparation',
+    '已完成': 'Terminée',
+    '已付款': 'Payée',
+    '已接單待排程': 'Planifiée',
+    '待付款確認': 'Paiement en attente',
+    // 電子取餐憑證
+    '防偽動態電子取餐憑證': 'Ticket de retrait vérifié',
+    '推播已綁定': 'Alertes actives',
+    '綁定取餐推播': 'Activer les alertes',
+    '您的專屬取餐流水號': 'Votre numéro de retrait',
+    '櫃檯自取號碼牌': 'Numéro de retrait',
+    '您的餐點已經做好囉！': 'Votre repas est prêt !',
+    '您點的餐點已可取餐！(點此開啟 QR 憑證)': 'Commande prête ! (Appuyez pour le QR)',
+    '廚房正為您製作餐點中': 'La cuisine prépare votre repas',
+    '您點的餐點正在廚房製作中': 'La cuisine prépare votre repas',
+    '待櫃檯確認付款後排程': 'En attente de confirmation au comptoir',
+    '已接單待排程（將於取餐前自動推入廚房）': 'Planifiée (lancement automatique avant le retrait)',
+    '已完成取餐，祝您用餐愉快！': 'Retirée ! Bon appétit !',
+    '防漏單必開：啟用取餐背景通知與震動': 'Activer les notifications de retrait',
+    '開啟後即使切換 App 或鎖屏，餐點做好時手機會立刻通知提醒（預設不播語音，不打擾上課）。': 'Recevez une alerte instantanée même écran verrouillé (silencieux par défaut).',
+    '一鍵開啟取餐提醒': 'Activer les alertes',
+    '取餐提醒音效模式（預設關閉語音，避免課堂尷尬）': 'Mode sonore d’alerte (voix désactivée par défaut)',
+    '提示音': 'Sonnerie',
+    '靜音震動': 'Silencieux',
+    '語音播報': 'Voix',
+    '目前叫號': 'En cours d’appel',
+    '準備中': 'En prép.',
+    '前方等候': 'Devant vous',
+    '輪到您了': 'À votre tour',
+    '預約排程': 'Planifiée',
+    '預估剩餘': 'Attente est.',
+    '立即取餐': 'Retirer maintenant',
+    '伺服器 HMAC 簽章防偽核銷碼': 'Code de vérification signé',
+    '防偽核銷碼': 'Code',
+    '核銷碼': 'Code',
+    '領餐時請供店員掃描下方 QR Code 或核對此 6 碼': 'Présentez le QR code ci-dessous ou ce code à 6 caractères au comptoir',
+    '訂單憑證': 'N° commande',
+    '下單時間': 'Commandé à',
+    '手機末碼': 'Fin du tél.',
+    '店家櫃檯即時通知': 'Message du comptoir',
+    '已接單': 'Confirmée',
+    '排程候鍋': 'Planifiée',
+    '廚房製作': 'En cuisine',
+    '叫號取餐': 'Prête',
+    '訂單狀態歷程時間軸': 'Suivi de la commande',
+    '點餐明細': 'Détails de la commande',
+    '取餐時段': 'Créneau de retrait',
+    '顧客追蹤 & 櫃檯核銷 QR Code': 'QR Code de suivi & retrait',
+    '手機相機掃描即可開啟此訂單即時追蹤網頁；取餐時出示供店家平板鏡頭掃描秒速核銷。': 'Scannez pour suivre votre commande ou montrez-le au comptoir pour le retrait.',
+    '複製訂單網址': 'Copier le lien',
+    '電子收據小票': 'Reçu',
+    '立即刷新狀態': 'Actualiser',
+    '再買一次': 'Recommander',
+    '取消此預訂單': 'Annuler la précommande',
+    '取消預訂訂單': 'Annuler la précommande',
+    '確定取消訂單': 'Confirmer l’annulation',
+    '返回學餐菜單': 'Retour au menu',
+    '我知道了，立即前往櫃檯領取': 'Compris, j’y vais',
+    '取消': 'Annuler',
+    '確認': 'Confirmer',
+    '關閉': 'Fermer',
+    '儲存': 'Enregistrer',
+    '編輯': 'Modifier',
+    '發送': 'Envoyer',
+    '分': 'min',
+    '分鐘': 'min',
+    '份': 'art.',
+    // AI 選餐顧問
+    '智慧選餐顧問': 'Conseiller IA',
+    'MealFlow 快速條件篩選助手': 'Assistant rapide MealFlow',
+    '推薦一鍵點餐': 'Commande recommandée',
+    '點選此餐點 ➔': 'Choisir ce plat ➔',
+    '其他快取選擇：': 'Autres choix rapides :',
+    '清空對話': 'Effacer',
+    '我只剩 10 分鐘就要上課，推薦最快拿到的主餐': 'J’ai 10 min avant mon cours, quel est le plat le plus rapide ?',
+    '預算 100 元以內、有優惠的超值正餐': 'Un repas avantageux à moins de 100 NT$',
+    '運動完想吃高蛋白質的大份量肉食主餐': 'Un repas copieux riche en protéines après le sport',
+    '想吃韓式、椒麻或辣味，且不用排隊的餐點': 'Un plat coréen ou épicé sans attente'
+  },
+
+  ms: {
+    // 頂部導覽與大廳
+    '系統入口導覽': 'Portal Utama',
+    '線上點餐系統': 'Pesanan Dalam Talian',
+    '店家櫃檯收銀與營運中心': 'POS & Operasi Kedai',
+    '訂單專屬追蹤憑證': 'Tiket Pengambilan',
+    '顧客即時取餐叫號大螢幕看板': 'Paparan Nombor Giliran',
+    '我的訂單 / 查單': 'Pesanan Saya',
+    '我的訂單': 'Pesanan Saya',
+    '綁定取餐通知': 'Notifikasi Ambil',
+    '綁定通知': 'Notifikasi',
+    '已同步': 'Disegerakkan',
+    '同步中...': 'Menyegerak...',
+    '連線中': 'Menyambung...',
+    '離線模式': 'Luar Talian',
+    '同步失敗(點此重試)': 'Gagal Segerak (Cuba Lagi)',
+    '最後同步時間': 'Segerak terakhir',
+    '雙溪校區': 'Kampus Waishuangxi',
+    '城中校區': 'Kampus Pusat Bandar',
+    '全部櫃位': 'Semua',
+    '免排隊': 'Pantas',
+    '離峰優惠': 'Promosi',
+    '查單': 'Semak',
+    '選餐助手': 'Penasihat AI',
+    '叫號看板': 'Papan Giliran',
+    '學生掃碼點餐入口': 'Pesanan QR Pelajar',
+    '學生掃碼點餐端': 'Pesanan Mudah Alih Pelajar',
+    '進入學生掃碼點餐 ➔': 'Mula Memesan ➔',
+    '商用全螢幕平板收銀': 'POS Tablet Komersial',
+    '進入店家營運中心 ➔': 'Buka POS Kedai ➔',
+    '開啟電視投屏大看板 ➔': 'Buka Paparan TV ➔',
+    // 餐廳與菜單
+    '全部': 'Semua',
+    '搜尋餐點名稱或分類...': 'Cari hidangan atau kategori...',
+    '搜尋餐點': 'Cari menu',
+    '關閉搜尋': 'Tutup carian',
+    '顯示全部餐點': 'Papar Semua Menu',
+    '此餐廳目前尚無供應品項': 'Tiada menu tersedia buat masa ini',
+    '目前無符合篩選條件的餐廳': 'Tiada restoran sepadan',
+    '人氣必點': 'Paling Popular',
+    '今日推薦': 'Pilihan Hari Ini',
+    '常點快選': 'Pesan Semula Pantas',
+    'AI 選餐助手': 'Penasihat AI',
+    '返回餐廳列表': 'Senarai Kedai',
+    '專屬門市掃碼點餐': 'Pesanan QR Gerai',
+    '組合優惠：': 'Kombo Jimat: ',
+    '離峰優惠：': 'Tawaran: ',
+    '午休': 'Rehat',
+    '營業中': 'Dibuka',
+    '正常營業中': 'Dibuka',
+    '暫停營業': 'Dijeda',
+    '暫停營業中': 'Kedai Dijeda',
+    '本店暫停營業中': 'Kedai Dijeda',
+    '今日公休 (可預訂)': 'Cuti (Prapesan)',
+    '今日已打烊 (可預訂)': 'Tutup (Prapesan)',
+    '今日已打烊': 'Tutup',
+    '開放預訂取餐': 'Prapesan dibuka',
+    '暫停點餐與預訂': 'Pesanan dijeda',
+    '本店目前暫停營業中（暫停現場點餐與預訂服務），僅供瀏覽菜單。': 'Gerai ini sedang dijeda sementara. Menu hanya untuk paparan.',
+    '目前已打烊／非立即出餐時段，可加入購物車選擇「預訂取餐」': 'Tutup untuk pengambilan segera. Prapesan untuk slot seterusnya dibuka!',
+    '＋ 加入': '+ Tambah',
+    '加入': 'Tambah',
+    '＋ 再選一份': '+ Tambah Lagi',
+    '選規格': 'Pilihan',
+    '已售罄': 'Habis',
+    '售罄': 'Habis',
+    '本日售完': 'Habis Hari Ini',
+    '本日已售完': 'Habis Hari Ini',
+    '長期缺貨': 'Tiada Stok',
+    '暫停點餐': 'Dijeda',
+    '今日限量已售罄（明日自動補貨）': 'Had harian habis (stok semula esok)',
+    '暫時缺貨（待廠商補貨）': 'Kehabisan stok sementara',
+    '改點他店 ➔': 'Tukar ➔',
+    '尖峰排隊偵測・智慧分流建議': 'Amaran Giliran Pintar',
+    '領優惠免排隊點餐 ➔': 'Pesan Sekarang ➔',
+    // 分類與常見客製詞彙
+    '飯捲類': 'Kimbap & Gulung Nasi',
+    '海苔飯捲類': 'Kimbap',
+    '蔥抓餅類': 'Lempeng Daun Bawang',
+    '抓餅類': 'Lempeng Daun Bawang',
+    '酥炸類': 'Gorengan Rangup',
+    '炸物類': 'Snek Goreng',
+    '點心類': 'Snek',
+    '湯品類': 'Sup',
+    '湯類': 'Sup',
+    '飲品類': 'Minuman',
+    '飲料類': 'Minuman',
+    '飲料': 'Minuman',
+    '飲品': 'Minuman',
+    '冷飲類': 'Minuman Sejuk',
+    '熱飲類': 'Minuman Panas',
+    '茶飲類': 'Minuman Teh',
+    '咖啡類': 'Kopi',
+    '麵類': 'Mi',
+    '麵食類': 'Mi',
+    '飯類': 'Hidangan Nasi',
+    '便當類': 'Kotak Bento',
+    '主餐類': 'Hidangan Utama',
+    '主食類': 'Hidangan Utama',
+    '套餐類': 'Set Kombo',
+    '小菜類': 'Hidangan Sampingan',
+    '單點': 'Ala Carte',
+    '單點類': 'Ala Carte',
+    '加點類': 'Tambahan',
+    '輕食類': 'Makanan Ringan',
+    '素食類': 'Vegetarian',
+    '其他': 'Lain-lain',
+    '招牌主餐': 'Hidangan Utama',
+    '主廚推薦': 'Pilihan Chef',
+    '必點人氣': 'Popular',
+    '招牌必點': 'Istimewa',
+    '新上市': 'Baharu',
+    '限定': 'Terhad',
+    '人氣加料': 'Tambahan',
+    '加料': 'Tambahan',
+    '客製': 'Ubah Suai',
+    '辣度選擇': 'Tahap Kepedasan',
+    '不辣': 'Tidak Pedas',
+    '微辣': 'Sedikit Pedas',
+    '小辣': 'Kurang Pedas',
+    '中辣': 'Pedas Sederhana',
+    '大辣': 'Sangat Pedas',
+    '甜度': 'Tahap Manis',
+    '甜度調整': 'Tahap Manis',
+    '正常甜': 'Manis Biasa',
+    '少糖': 'Kurang Gula',
+    '微糖': 'Sedikit Gula',
+    '無糖': 'Tanpa Gula',
+    '冰塊': 'Ais',
+    '冰塊調整': 'Tahap Ais',
+    '正常冰': 'Ais Biasa',
+    '少冰': 'Kurang Ais',
+    '微冰': 'Sedikit Ais',
+    '去冰': 'Tanpa Ais',
+    '溫熱': 'Panas / Suam',
+    '加起司': 'Tambah Keju',
+    '加九層': 'Tambah Selasih',
+    '加九層塔': 'Tambah Selasih Thai',
+    '加薯餅': 'Tambah Hash Brown',
+    '加卡拉': 'Tambah Ayam Rangup',
+    '不醬油': 'Tanpa Kicap',
+    '不胡椒': 'Tanpa Lada Sulah',
+    '不要蔥花': 'Tanpa Daun Bawang',
+    '免醬料': 'Tanpa Sos',
+    '原味胡椒': 'Garam & Lada',
+    '主食份量': 'Saiz Nasi',
+    '正常飯量': 'Nasi Biasa',
+    '飯少(減醣)': 'Kurang Nasi',
+    '大盛加飯': 'Tambah Nasi',
+    '麵條份量': 'Saiz Mi',
+    '加麵大碗': 'Tambah Mi',
+    // 規格彈窗
+    '基本價格': 'Harga Asas',
+    '可選數量加購': 'Pilih Kuantiti',
+    '必選單選': 'Wajib',
+    '可多選': 'Pilihan',
+    '單品客製備註（選填，例如：不要蔥、醬料分開、去冰）': 'Nota Hidangan (Pilihan)',
+    '僅針對此道餐點之特別需求...': 'Permintaan khas untuk hidangan ini...',
+    '儲存變更': 'Simpan Perubahan',
+    '確認加入': 'Tambah ke Troli',
+    '請完成必選項目': 'Sila pilih pilihan wajib',
+    // 購物車與結帳
+    '查看購物車': 'Lihat Troli',
+    '購物車': 'Troli',
+    '購物車目前沒有餐點': 'Troli anda kosong',
+    '去挑選餐點': 'Lihat Menu',
+    '前往挑選餐點': 'Lihat Menu',
+    '確認餐點': 'Semak Pesanan',
+    '取餐與付款': 'Ambil & Bayar',
+    '取餐付款': 'Pembayaran',
+    '請檢查以下資訊': 'Sila semak pesanan anda',
+    '備註': 'Nota',
+    '改規格': 'Ubah',
+    '刪除': 'Padam',
+    '移除': 'Buang',
+    '清空': 'Kosongkan',
+    '完成': 'Selesai',
+    '輸入單品備註（如：不要蔥、醬分開）': 'Nota (cth. tanpa daun bawang)',
+    '不需贈品': 'Langkau',
+    'AI 推薦加點': 'Cadangan Tambahan',
+    '需要免洗餐具': 'Sudu & Garfu Pakai Buang',
+    '一次性免洗餐具': 'Sudu & Garfu Pakai Buang',
+    '免費': 'Percuma',
+    '用餐方式': 'Cara Makan',
+    '內用': 'Makan di Sini',
+    '內用自取': 'Makan di Sini',
+    '外帶': 'Bungkus',
+    '外帶自取': 'Bungkus',
+    '外帶 +$1': 'Bungkus +$1',
+    '裝同一袋': 'Satu Beg',
+    '分開裝': 'Beg Berasingan',
+    '總計': 'Jumlah',
+    '總計金額': 'Jumlah',
+    '餐點小計': 'Subjumlah',
+    '外帶盒': 'Bekas Bungkus',
+    '免洗餐具': 'Alat Makan',
+    '優惠折抵': 'Diskaun',
+    '櫃檯手動折讓': 'Diskaun Kaunter',
+    '下一步 · 去結帳 ➔': 'Seterusnya · Bayar ➔',
+    '返回': 'Kembali',
+    '取餐時間': 'Masa Pengambilan',
+    '立即製作': 'Sedia Sekarang',
+    '預訂取餐': 'Prapesan',
+    '日期': 'Tarikh',
+    '時段': 'Slot Masa',
+    '手機號碼': 'Nombor Telefon',
+    '請輸入完整手機號碼，例如：0912345678': 'Masukkan nombor telefon, cth. 0912345678',
+    '必填': 'Wajib',
+    '選填': 'Pilihan',
+    '付款方式': 'Kaedah Pembayaran',
+    '現金／現場付款': 'Tunai / Bayar di Kaunter',
+    '現場付現或掃立牌 LINE Pay': 'Tunai atau imbas QR LINE Pay di kaunter',
+    '取餐時於櫃檯付款': 'Bayar di kaunter semasa ambil',
+    '現場櫃檯付現': 'Tunai di Kaunter',
+    '現場現金': 'Tunai',
+    '取餐付現': 'Tunai Semasa Ambil',
+    '線上 LINE Pay': 'LINE Pay Dalam Talian',
+    '立即線上付款，免排隊結帳': 'Bayar dalam talian sekarang',
+    '內用餐後結帳': 'Bayar Selepas Makan',
+    '用餐完畢後至櫃檯結帳': 'Bayar di kaunter selepas makan',
+    '備註 / 統一編號 / 優惠碼': 'Nota / ID Cukai / Kod Promo',
+    '備註 / 統一編號': 'Nota / ID Cukai',
+    '收合': 'Sembunyi',
+    '展開': 'Papar',
+    '新增': 'Tambah',
+    '已填寫': 'Ditambah',
+    '訂單備註': 'Nota Pesanan',
+    '例：飯少、湯分開、不要蔥': 'Cth. kurang nasi, sos asing',
+    '統一編號（8 碼）': 'ID Cukai Taiwan (8 digit)',
+    '統編': 'ID Cukai',
+    '優惠碼': 'Kod Promo',
+    '輸入優惠碼': 'Masukkan kod',
+    '套用': 'Guna',
+    '訂單傳送中...': 'Menghantar...',
+    '訂單傳送中，請勿重複點擊...': 'Menghantar pesanan, sila tunggu...',
+    '確認送出訂單': 'Hantar Pesanan',
+    '確認餐點並送出訂單': 'Hantar Pesanan',
+    'LINE Pay 付款': 'Bayaran LINE Pay',
+    '點擊下方按鈕將跳轉至 LINE Pay 完成付款': 'Tekan di bawah untuk terus ke LINE Pay',
+    '前往付款': 'Bayar Sekarang',
+    '改用現場櫃檯付現': 'Tukar ke Tunai di Kaunter',
+    // 我的訂單與查單
+    '跨裝置找回訂單（防偽核銷碼 或 取餐號 + 手機末 3 碼）': 'Cari pesanan (Kod 6 aksara atau No. Ambil + 3 digit akhir telefon)',
+    '輸入 6 碼防偽碼或取餐號': 'Kod 6 aksara atau No. Ambil',
+    '6碼防偽碼 或 4碼取餐號': 'Kod 6 aksara atau No. Ambil',
+    '防偽核銷碼 或 4碼取餐號': 'Kod Pengesahan atau No. Ambil',
+    '手機末 3 碼': '3 digit akhir telefon',
+    '手機末 3 碼（使用取餐號查詢時填寫）': '3 digit akhir telefon',
+    '驗證找回': 'Cari',
+    '立即驗證並找回取餐單': 'Cari Pesanan Saya',
+    '目前本機尚無進行中或歷史點餐紀錄': 'Tiada pesanan pada peranti ini',
+    '若使用其他裝置點餐，可於上方輸入防偽核銷碼或取餐號找回。': 'Pesan di peranti lain? Masukkan kod anda di atas.',
+    '查看憑證 →': 'Tiket →',
+    '查看取餐單 ➔': 'Tiket ➔',
+    '開啟訂單匣 ➔': 'Pesanan Saya ➔',
+    '點此查看憑證': 'Lihat tiket',
+    '已取消': 'Dibatalkan',
+    '可取餐': 'Sedia Diambil',
+    '製作中': 'Sedang Disediakan',
+    '已完成': 'Selesai',
+    '已付款': 'Dibayar',
+    '已接單待排程': 'Dijadualkan',
+    '待付款確認': 'Menunggu Bayaran',
+    // 電子取餐憑證
+    '防偽動態電子取餐憑證': 'Tiket Pengambilan Disahkan',
+    '推播已綁定': 'Notifikasi Aktif',
+    '綁定取餐推播': 'Paut Notifikasi',
+    '您的專屬取餐流水號': 'Nombor Pengambilan Anda',
+    '櫃檯自取號碼牌': 'Nombor Pengambilan',
+    '您的餐點已經做好囉！': 'Pesanan anda sudah siap!',
+    '您點的餐點已可取餐！(點此開啟 QR 憑證)': 'Pesanan sedia diambil! (Tekan untuk QR)',
+    '廚房正為您製作餐點中': 'Dapur sedang menyediakan makanan anda',
+    '您點的餐點正在廚房製作中': 'Dapur sedang menyediakan makanan anda',
+    '待櫃檯確認付款後排程': 'Menunggu pengesahan bayaran kaunter',
+    '已接單待排程（將於取餐前自動推入廚房）': 'Dijadualkan (masuk dapur secara automatik sebelum ambil)',
+    '已完成取餐，祝您用餐愉快！': 'Telah diambil! Selamat menjamu selera!',
+    '防漏單必開：啟用取餐背景通知與震動': 'Aktifkan notifikasi pengambilan',
+    '開啟後即使切換 App 或鎖屏，餐點做好時手機會立刻通知提醒（預設不播語音，不打擾上課）。': 'Terima amaran segera walaupun skrin dikunci (senyap secara lalai).',
+    '一鍵開啟取餐提醒': 'Aktifkan Amaran',
+    '取餐提醒音效模式（預設關閉語音，避免課堂尷尬）': 'Mod Bunyi Amaran (Suara dimatikan lalai)',
+    '提示音': 'Nada',
+    '靜音震動': 'Senyap',
+    '語音播報': 'Suara',
+    '目前叫號': 'Nombor Semasa',
+    '準備中': 'Menyedia',
+    '前方等候': 'Di Hadapan',
+    '輪到您了': 'Giliran Anda',
+    '預約排程': 'Dijadualkan',
+    '預估剩餘': 'Anggaran Masa',
+    '立即取餐': 'Ambil Sekarang',
+    '伺服器 HMAC 簽章防偽核銷碼': 'Kod Pengesahan Pelayan',
+    '防偽核銷碼': 'Kod',
+    '核銷碼': 'Kod',
+    '領餐時請供店員掃描下方 QR Code 或核對此 6 碼': 'Tunjukkan kod QR di bawah atau kod 6 aksara ini di kaunter',
+    '訂單憑證': 'ID Pesanan',
+    '下單時間': 'Masa Pesan',
+    '手機末碼': '3 Digit Telefon',
+    '店家櫃檯即時通知': 'Mesej dari Kaunter',
+    '已接單': 'Disahkan',
+    '排程候鍋': 'Dijadualkan',
+    '廚房製作': 'Disediakan',
+    '叫號取餐': 'Ambil',
+    '訂單狀態歷程時間軸': 'Garis Masa Pesanan',
+    '點餐明細': 'Butiran Pesanan',
+    '取餐時段': 'Slot Pengambilan',
+    '顧客追蹤 & 櫃檯核銷 QR Code': 'Kod QR Penjejakan & Pengambilan',
+    '手機相機掃描即可開啟此訂單即時追蹤網頁；取餐時出示供店家平板鏡頭掃描秒速核銷。': 'Imbas untuk menjejak status langsung atau tunjukkan di kaunter semasa ambil.',
+    '複製訂單網址': 'Salin Pautan',
+    '電子收據小票': 'Resit',
+    '立即刷新狀態': 'Muat Semula',
+    '再買一次': 'Pesan Lagi',
+    '取消此預訂單': 'Batal Prapesan',
+    '取消預訂訂單': 'Batal Prapesan',
+    '確定取消訂單': 'Sahkan Pembatalan',
+    '返回學餐菜單': 'Kembali ke Menu',
+    '我知道了，立即前往櫃檯領取': 'Faham, menuju ke kaunter',
+    '取消': 'Batal',
+    '確認': 'Sahkan',
+    '關閉': 'Tutup',
+    '儲存': 'Simpan',
+    '編輯': 'Sunting',
+    '發送': 'Hantar',
+    '分': 'min',
+    '分鐘': 'min',
+    '份': 'item',
+    // AI 選餐顧問
+    '智慧選餐顧問': 'Penasihat Makanan AI',
+    'MealFlow 快速條件篩選助手': 'Penasihat Pantas MealFlow',
+    '推薦一鍵點餐': 'Cadangan Pesanan 1-Klik',
+    '點選此餐點 ➔': 'Pesan Ini ➔',
+    '其他快取選擇：': 'Pilihan Pantas Lain:',
+    '清空對話': 'Padam',
+    '我只剩 10 分鐘就要上課，推薦最快拿到的主餐': 'Saya hanya ada 10 minit sebelum kelas, cadangkan hidangan terpantas',
+    '預算 100 元以內、有優惠的超值正餐': 'Hidangan berbaloi di bawah NT$100',
+    '運動完想吃高蛋白質的大份量肉食主餐': 'Hidangan tinggi protein selepas bersenam',
+    '想吃韓式、椒麻或辣味，且不用排隊的餐點': 'Makanan pedas atau ala Korea tanpa perlu beratur'
+  },
+
+  vi: {
+    // 頂部導覽與大廳
+    '系統入口導覽': 'Trang chủ',
+    '線上點餐系統': 'Đặt món trực tuyến',
+    '店家櫃檯收銀與營運中心': 'POS & Quản lý quán',
+    '訂單專屬追蹤憑證': 'Phiếu nhận món',
+    '顧客即時取餐叫號大螢幕看板': 'Màn hình gọi số trực tiếp',
+    '我的訂單 / 查單': 'Đơn của tôi',
+    '我的訂單': 'Đơn của tôi',
+    '綁定取餐通知': 'Thông báo lấy món',
+    '綁定通知': 'Thông báo',
+    '已同步': 'Đã đồng bộ',
+    '同步中...': 'Đang đồng bộ...',
+    '連線中': 'Đang kết nối...',
+    '離線模式': 'Ngoại tuyến',
+    '同步失敗(點此重試)': 'Lỗi đồng bộ (Thử lại)',
+    '最後同步時間': 'Đồng bộ lúc',
+    '雙溪校區': 'Cơ sở Song Khê',
+    '城中校區': 'Cơ sở Thành Trung',
+    '全部櫃位': 'Tất cả',
+    '免排隊': 'Lấy nhanh',
+    '離峰優惠': 'Ưu đãi',
+    '查單': 'Tra đơn',
+    '選餐助手': 'Trợ lý AI',
+    '叫號看板': 'Bảng gọi số',
+    '學生掃碼點餐入口': 'Đặt món QR cho sinh viên',
+    '學生掃碼點餐端': 'Đặt món di động',
+    '進入學生掃碼點餐 ➔': 'Bắt đầu đặt món ➔',
+    '商用全螢幕平板收銀': 'POS máy tính bảng',
+    '進入店家營運中心 ➔': 'Mở POS cửa hàng ➔',
+    '開啟電視投屏大看板 ➔': 'Mở màn hình TV ➔',
+    // 餐廳與菜單
+    '全部': 'Tất cả',
+    '搜尋餐點名稱或分類...': 'Tìm tên món hoặc danh mục...',
+    '搜尋餐點': 'Tìm món',
+    '關閉搜尋': 'Đóng tìm kiếm',
+    '顯示全部餐點': 'Xem tất cả món',
+    '此餐廳目前尚無供應品項': 'Hiện chưa có món nào phục vụ',
+    '目前無符合篩選條件的餐廳': 'Không tìm thấy quán phù hợp',
+    '人氣必點': 'Món bán chạy',
+    '今日推薦': 'Gợi ý hôm nay',
+    '常點快選': 'Đặt lại nhanh',
+    'AI 選餐助手': 'Trợ lý chọn món AI',
+    '返回餐廳列表': 'Danh sách quán',
+    '專屬門市掃碼點餐': 'Đặt món tại quầy',
+    '組合優惠：': 'Ưu đãi combo: ',
+    '離峰優惠：': 'Ưu đãi: ',
+    '午休': 'Nghỉ trưa',
+    '營業中': 'Đang mở',
+    '正常營業中': 'Đang mở cửa',
+    '暫停營業': 'Tạm ngưng',
+    '暫停營業中': 'Quán tạm ngưng',
+    '本店暫停營業中': 'Quán tạm ngưng',
+    '今日公休 (可預訂)': 'Nghỉ (Đặt trước)',
+    '今日已打烊 (可預訂)': 'Đóng cửa (Đặt trước)',
+    '今日已打烊': 'Đã đóng cửa',
+    '開放預訂取餐': 'Mở đặt trước',
+    '暫停點餐與預訂': 'Tạm ngưng nhận đơn',
+    '本店目前暫停營業中（暫停現場點餐與預訂服務），僅供瀏覽菜單。': 'Quán hiện tạm ngưng nhận đơn. Chỉ có thể xem thực đơn.',
+    '目前已打烊／非立即出餐時段，可加入購物車選擇「預訂取餐」': 'Ngoài giờ làm ngay. Bạn có thể thêm vào giỏ và chọn "Đặt trước"!',
+    '＋ 加入': '+ Thêm',
+    '加入': 'Thêm',
+    '＋ 再選一份': '+ Chọn thêm',
+    '選規格': 'Tùy chọn',
+    '已售罄': 'Hết món',
+    '售罄': 'Hết món',
+    '本日售完': 'Hết hôm nay',
+    '本日已售完': 'Hết hôm nay',
+    '長期缺貨': 'Tạm hết hàng',
+    '暫停點餐': 'Tạm ngưng',
+    '今日限量已售罄（明日自動補貨）': 'Đã hết suất hôm nay (bổ sung ngày mai)',
+    '暫時缺貨（待廠商補貨）': 'Tạm thời hết hàng',
+    '改點他店 ➔': 'Đổi quán ➔',
+    '尖峰排隊偵測・智慧分流建議': 'Gợi ý tránh đông',
+    '領優惠免排隊點餐 ➔': 'Đặt ngay ➔',
+    // 分類與常見客製詞彙
+    '飯捲類': 'Cơm cuộn Kimbap',
+    '海苔飯捲類': 'Cơm cuộn rong biển',
+    '蔥抓餅類': 'Bánh hành chiên giòn',
+    '抓餅類': 'Bánh hành chiên giòn',
+    '酥炸類': 'Đồ chiên giòn',
+    '炸物類': 'Món chiên',
+    '點心類': 'Đồ ăn vặt',
+    '湯品類': 'Canh & Súp',
+    '湯類': 'Canh & Súp',
+    '飲品類': 'Đồ uống',
+    '飲料類': 'Đồ uống',
+    '飲料': 'Đồ uống',
+    '飲品': 'Đồ uống',
+    '冷飲類': 'Đồ uống lạnh',
+    '熱飲類': 'Đồ uống nóng',
+    '茶飲類': 'Trà',
+    '咖啡類': 'Cà phê',
+    '麵類': 'Mì',
+    '麵食類': 'Mì',
+    '飯類': 'Cơm',
+    '便當類': 'Cơm hộp',
+    '主餐類': 'Món chính',
+    '主食類': 'Món chính',
+    '套餐類': 'Combo',
+    '小菜類': 'Món ăn kèm',
+    '單點': 'Gọi lẻ',
+    '單點類': 'Gọi lẻ',
+    '加點類': 'Gọi thêm',
+    '輕食類': 'Ăn nhẹ',
+    '素食類': 'Món chay',
+    '其他': 'Khác',
+    '招牌主餐': 'Món đặc trưng',
+    '主廚推薦': 'Đầu bếp gợi ý',
+    '必點人氣': 'Phổ biến',
+    '招牌必點': 'Đặc trưng',
+    '新上市': 'Món mới',
+    '限定': 'Giới hạn',
+    '人氣加料': 'Topping thêm',
+    '加料': 'Thêm topping',
+    '客製': 'Tùy chỉnh',
+    '辣度選擇': 'Độ cay',
+    '不辣': 'Không cay',
+    '微辣': 'Cay nhẹ',
+    '小辣': 'Ít cay',
+    '中辣': 'Cay vừa',
+    '大辣': 'Rất cay',
+    '甜度': 'Độ ngọt',
+    '甜度調整': 'Độ ngọt',
+    '正常甜': 'Ngọt bình thường',
+    '少糖': 'Ít đường',
+    '微糖': 'Rất ít đường',
+    '無糖': 'Không đường',
+    '冰塊': 'Mức đá',
+    '冰塊調整': 'Mức đá',
+    '正常冰': 'Đá bình thường',
+    '少冰': 'Ít đá',
+    '微冰': 'Rất ít đá',
+    '去冰': 'Không đá',
+    '溫熱': 'Nóng / Ấm',
+    '加起司': 'Thêm phô mai',
+    '加九層': 'Thêm húng quế',
+    '加九層塔': 'Thêm húng quế',
+    '加薯餅': 'Thêm bánh khoai tây',
+    '加卡拉': 'Thêm gà giòn',
+    '不醬油': 'Không xì dầu',
+    '不胡椒': 'Không tiêu',
+    '不要蔥花': 'Không hành lá',
+    '免醬料': 'Không sốt',
+    '原味胡椒': 'Muối tiêu',
+    '主食份量': 'Lượng cơm',
+    '正常飯量': 'Cơm bình thường',
+    '飯少(減醣)': 'Ít cơm',
+    '大盛加飯': 'Thêm cơm',
+    '麵條份量': 'Lượng mì',
+    '加麵大碗': 'Thêm mì',
+    // 規格彈窗
+    '基本價格': 'Giá cơ bản',
+    '可選數量加購': 'Chọn số lượng',
+    '必選單選': 'Bắt buộc',
+    '可多選': 'Tùy chọn',
+    '單品客製備註（選填，例如：不要蔥、醬料分開、去冰）': 'Ghi chú cho món (Không bắt buộc)',
+    '僅針對此道餐點之特別需求...': 'Yêu cầu riêng cho món này...',
+    '儲存變更': 'Lưu thay đổi',
+    '確認加入': 'Thêm vào giỏ',
+    '請完成必選項目': 'Vui lòng chọn mục bắt buộc',
+    // 購物車與結帳
+    '查看購物車': 'Xem giỏ hàng',
+    '購物車': 'Giỏ hàng',
+    '購物車目前沒有餐點': 'Giỏ hàng đang trống',
+    '去挑選餐點': 'Xem thực đơn',
+    '前往挑選餐點': 'Xem thực đơn',
+    '確認餐點': 'Kiểm tra món',
+    '取餐與付款': 'Lấy món & Thanh toán',
+    '取餐付款': 'Thanh toán',
+    '請檢查以下資訊': 'Vui lòng kiểm tra đơn hàng',
+    '備註': 'Ghi chú',
+    '改規格': 'Sửa',
+    '刪除': 'Xóa',
+    '移除': 'Bỏ',
+    '清空': 'Xóa hết',
+    '完成': 'Xong',
+    '輸入單品備註（如：不要蔥、醬分開）': 'Ghi chú (VD: không hành)',
+    '不需贈品': 'Bỏ qua',
+    'AI 推薦加點': 'Gợi ý gọi thêm',
+    '需要免洗餐具': 'Dụng cụ ăn dùng 1 lần',
+    '一次性免洗餐具': 'Dụng cụ ăn dùng 1 lần',
+    '免費': 'Miễn phí',
+    '用餐方式': 'Hình thức dùng bữa',
+    '內用': 'Ăn tại chỗ',
+    '內用自取': 'Ăn tại chỗ',
+    '外帶': 'Mang về',
+    '外帶自取': 'Mang về',
+    '外帶 +$1': 'Mang về +$1',
+    '裝同一袋': 'Chung 1 túi',
+    '分開裝': 'Để riêng túi',
+    '總計': 'Tổng cộng',
+    '總計金額': 'Tổng cộng',
+    '餐點小計': 'Tạm tính',
+    '外帶盒': 'Hộp mang về',
+    '免洗餐具': 'Dụng cụ ăn',
+    '優惠折抵': 'Giảm giá',
+    '櫃檯手動折讓': 'Giảm giá tại quầy',
+    '下一步 · 去結帳 ➔': 'Tiếp theo · Thanh toán ➔',
+    '返回': 'Quay lại',
+    '取餐時間': 'Thời gian lấy món',
+    '立即製作': 'Làm ngay',
+    '預訂取餐': 'Đặt trước',
+    '日期': 'Ngày',
+    '時段': 'Khung giờ',
+    '手機號碼': 'Số điện thoại',
+    '請輸入完整手機號碼，例如：0912345678': 'Nhập số điện thoại, VD: 0912345678',
+    '必填': 'Bắt buộc',
+    '選填': 'Tùy chọn',
+    '付款方式': 'Phương thức thanh toán',
+    '現金／現場付款': 'Tiền mặt / Tại quầy',
+    '現場付現或掃立牌 LINE Pay': 'Tiền mặt hoặc quét QR LINE Pay tại quầy',
+    '取餐時於櫃檯付款': 'Thanh toán tại quầy khi lấy món',
+    '現場櫃檯付現': 'Tiền mặt tại quầy',
+    '現場現金': 'Tiền mặt',
+    '取餐付現': 'Trả tiền khi nhận',
+    '線上 LINE Pay': 'LINE Pay trực tuyến',
+    '立即線上付款，免排隊結帳': 'Thanh toán trực tuyến ngay',
+    '內用餐後結帳': 'Trả sau khi ăn',
+    '用餐完畢後至櫃檯結帳': 'Thanh toán tại quầy sau khi ăn',
+    '備註 / 統一編號 / 優惠碼': 'Ghi chú / Mã số thuế / Mã giảm giá',
+    '備註 / 統一編號': 'Ghi chú / Mã số thuế',
+    '收合': 'Thu gọn',
+    '展開': 'Mở rộng',
+    '新增': 'Thêm',
+    '已填寫': 'Đã nhập',
+    '訂單備註': 'Ghi chú đơn hàng',
+    '例：飯少、湯分開、不要蔥': 'VD: ít cơm, để riêng nước sốt',
+    '統一編號（8 碼）': 'Mã số thuế Đài Loan (8 số)',
+    '統編': 'MST',
+    '優惠碼': 'Mã giảm giá',
+    '輸入優惠碼': 'Nhập mã',
+    '套用': 'Áp dụng',
+    '訂單傳送中...': 'Đang gửi...',
+    '訂單傳送中，請勿重複點擊...': 'Đang gửi đơn hàng, vui lòng chờ...',
+    '確認送出訂單': 'Đặt hàng ngay',
+    '確認餐點並送出訂單': 'Đặt hàng ngay',
+    'LINE Pay 付款': 'Thanh toán LINE Pay',
+    '點擊下方按鈕將跳轉至 LINE Pay 完成付款': 'Nhấn nút bên dưới để thanh toán qua LINE Pay',
+    '前往付款': 'Thanh toán ngay',
+    '改用現場櫃檯付現': 'Đổi sang trả tiền mặt',
+    // 我的訂單與查單
+    '跨裝置找回訂單（防偽核銷碼 或 取餐號 + 手機末 3 碼）': 'Tìm đơn (Mã xác thực 6 ký tự hoặc Số lấy món + 3 số cuối ĐT)',
+    '輸入 6 碼防偽碼或取餐號': 'Mã 6 ký tự hoặc Số lấy món',
+    '6碼防偽碼 或 4碼取餐號': 'Mã 6 ký tự hoặc Số lấy món',
+    '防偽核銷碼 或 4碼取餐號': 'Mã xác thực hoặc Số lấy món',
+    '手機末 3 碼': '3 số cuối ĐT',
+    '手機末 3 碼（使用取餐號查詢時填寫）': '3 số cuối số điện thoại',
+    '驗證找回': 'Tìm đơn',
+    '立即驗證並找回取餐單': 'Tìm đơn hàng của tôi',
+    '目前本機尚無進行中或歷史點餐紀錄': 'Chưa có đơn hàng nào trên thiết bị này',
+    '若使用其他裝置點餐，可於上方輸入防偽核銷碼或取餐號找回。': 'Đặt trên thiết bị khác? Nhập mã xác thực ở trên để tìm lại.',
+    '查看憑證 →': 'Xem phiếu →',
+    '查看取餐單 ➔': 'Xem phiếu ➔',
+    '開啟訂單匣 ➔': 'Đơn của tôi ➔',
+    '點此查看憑證': 'Nhấn xem phiếu',
+    '已取消': 'Đã hủy',
+    '可取餐': 'Sẵn sàng lấy',
+    '製作中': 'Đang chuẩn bị',
+    '已完成': 'Hoàn thành',
+    '已付款': 'Đã thanh toán',
+    '已接單待排程': 'Đã lên lịch',
+    '待付款確認': 'Chờ thanh toán',
+    // 電子取餐憑證
+    '防偽動態電子取餐憑證': 'Phiếu nhận món điện tử',
+    '推播已綁定': 'Đã bật thông báo',
+    '綁定取餐推播': 'Liên kết thông báo',
+    '您的專屬取餐流水號': 'Số thứ tự nhận món',
+    '櫃檯自取號碼牌': 'Số nhận món',
+    '您的餐點已經做好囉！': 'Món ăn của bạn đã sẵn sàng!',
+    '您點的餐點已可取餐！(點此開啟 QR 憑證)': 'Món đã xong! (Nhấn mở mã QR)',
+    '廚房正為您製作餐點中': 'Bếp đang chuẩn bị món cho bạn',
+    '您點的餐點正在廚房製作中': 'Bếp đang chuẩn bị món cho bạn',
+    '待櫃檯確認付款後排程': 'Chờ quầy xác nhận thanh toán',
+    '已接單待排程（將於取餐前自動推入廚房）': 'Đã lên lịch (tự động chuyển bếp trước giờ lấy)',
+    '已完成取餐，祝您用餐愉快！': 'Đã nhận món! Chúc bạn ngon miệng!',
+    '防漏單必開：啟用取餐背景通知與震動': 'Bật thông báo nhận món',
+    '開啟後即使切換 App 或鎖屏，餐點做好時手機會立刻通知提醒（預設不播語音，不打擾上課）。': 'Nhận thông báo ngay cả khi tắt màn hình (mặc định không phát giọng nói).',
+    '一鍵開啟取餐提醒': 'Bật thông báo',
+    '取餐提醒音效模式（預設關閉語音，避免課堂尷尬）': 'Chế độ âm báo (tắt giọng nói mặc định)',
+    '提示音': 'Chuông nhẹ',
+    '靜音震動': 'Chỉ rung',
+    '語音播報': 'Giọng nói',
+    '目前叫號': 'Đang gọi số',
+    '準備中': 'Đang làm',
+    '前方等候': 'Đang chờ trước',
+    '輪到您了': 'Đến lượt bạn',
+    '預約排程': 'Đã lên lịch',
+    '預估剩餘': 'Dự kiến còn',
+    '立即取餐': 'Lấy ngay',
+    '伺服器 HMAC 簽章防偽核銷碼': 'Mã xác thực 6 ký tự',
+    '防偽核銷碼': 'Mã xác thực',
+    '核銷碼': 'Mã',
+    '領餐時請供店員掃描下方 QR Code 或核對此 6 碼': 'Đưa mã QR bên dưới hoặc mã 6 ký tự này cho nhân viên khi lấy món',
+    '訂單憑證': 'Mã đơn',
+    '下單時間': 'Giờ đặt',
+    '手機末碼': '3 số cuối ĐT',
+    '店家櫃檯即時通知': 'Tin nhắn từ quầy',
+    '已接單': 'Đã nhận',
+    '排程候鍋': 'Đã hẹn giờ',
+    '廚房製作': 'Đang nấu',
+    '叫號取餐': 'Lấy món',
+    '訂單狀態歷程時間軸': 'Tiến trình đơn hàng',
+    '點餐明細': 'Chi tiết món',
+    '取餐時段': 'Giờ lấy món',
+    '顧客追蹤 & 櫃檯核銷 QR Code': 'Mã QR theo dõi & nhận món',
+    '手機相機掃描即可開啟此訂單即時追蹤網頁；取餐時出示供店家平板鏡頭掃描秒速核銷。': 'Quét để theo dõi trạng thái hoặc xuất trình tại quầy để nhận món nhanh.',
+    '複製訂單網址': 'Sao chép link',
+    '電子收據小票': 'Biên lai',
+    '立即刷新狀態': 'Làm mới',
+    '再買一次': 'Đặt lại',
+    '取消此預訂單': 'Hủy đơn đặt trước',
+    '取消預訂訂單': 'Hủy đơn đặt trước',
+    '確定取消訂單': 'Xác nhận hủy',
+    '返回學餐菜單': 'Quay lại thực đơn',
+    '我知道了，立即前往櫃檯領取': 'Đã rõ, ra quầy lấy ngay',
+    '取消': 'Hủy',
+    '確認': 'Xác nhận',
+    '關閉': 'Đóng',
+    '儲存': 'Lưu',
+    '編輯': 'Sửa',
+    '發送': 'Gửi',
+    '分': 'phút',
+    '分鐘': 'phút',
+    '份': 'món',
+    // AI 選餐顧問
+    '智慧選餐顧問': 'Trợ lý chọn món AI',
+    'MealFlow 快速條件篩選助手': 'Trợ lý gợi ý nhanh MealFlow',
+    '推薦一鍵點餐': 'Gợi ý đặt nhanh 1 chạm',
+    '點選此餐點 ➔': 'Chọn món này ➔',
+    '其他快取選擇：': 'Lựa chọn nhanh khác:',
+    '清空對話': 'Xóa chat',
+    '我只剩 10 分鐘就要上課，推薦最快拿到的主餐': 'Tôi chỉ còn 10 phút trước giờ học, gợi ý món nhanh nhất',
+    '預算 100 元以內、有優惠的超值正餐': 'Món chính ngon bổ rẻ dưới 100 NT$',
+    '運動完想吃高蛋白質的大份量肉食主餐': 'Món nhiều đạm và thịt sau khi tập thể dục',
+    '想吃韓式、椒麻或辣味，且不用排隊的餐點': 'Món Hàn Quốc hoặc cay ngon không cần đợi lâu'
+  },
+
+  id: {
+    // 頂部導覽與大廳
+    '系統入口導覽': 'Beranda',
+    '線上點餐系統': 'Pesan Online',
+    '店家櫃檯收銀與營運中心': 'POS & Operasional Toko',
+    '訂單專屬追蹤憑證': 'Tiket Pengambilan',
+    '顧客即時取餐叫號大螢幕看板': 'Layar Antrean Langsung',
+    '我的訂單 / 查單': 'Pesanan Saya',
+    '我的訂單': 'Pesanan Saya',
+    '綁定取餐通知': 'Notifikasi Ambil',
+    '綁定通知': 'Notifikasi',
+    '已同步': 'Tersinkron',
+    '同步中...': 'Menyinkronkan...',
+    '連線中': 'Menghubungkan...',
+    '離線模式': 'Offline',
+    '同步失敗(點此重試)': 'Gagal Sinkron (Coba Lagi)',
+    '最後同步時間': 'Sinkron terakhir',
+    '雙溪校區': 'Kampus Waishuangxi',
+    '城中校區': 'Kampus Pusat Kota',
+    '全部櫃位': 'Semua',
+    '免排隊': 'Cepat',
+    '離峰優惠': 'Promo',
+    '查單': 'Cek Pesanan',
+    '選餐助手': 'Asisten AI',
+    '叫號看板': 'Layar Antrean',
+    '學生掃碼點餐入口': 'Pesan QR Mahasiswa',
+    '學生掃碼點餐端': 'Pesan Seluler Mahasiswa',
+    '進入學生掃碼點餐 ➔': 'Mulai Memesan ➔',
+    '商用全螢幕平板收銀': 'POS Tablet Komersial',
+    '進入店家營運中心 ➔': 'Buka POS Toko ➔',
+    '開啟電視投屏大看板 ➔': 'Buka Layar TV ➔',
+    // 餐廳與菜單
+    '全部': 'Semua',
+    '搜尋餐點名稱或分類...': 'Cari menu atau kategori...',
+    '搜尋餐點': 'Cari menu',
+    '關閉搜尋': 'Tutup',
+    '顯示全部餐點': 'Tampilkan Semua Menu',
+    '此餐廳目前尚無供應品項': 'Belum ada menu tersedia saat ini',
+    '目前無符合篩選條件的餐廳': 'Tidak ada restoran yang cocok',
+    '人氣必點': 'Paling Populer',
+    '今日推薦': 'Pilihan Hari Ini',
+    '常點快選': 'Pesan Lagi Cepat',
+    'AI 選餐助手': 'Asisten AI',
+    '返回餐廳列表': 'Daftar Restoran',
+    '專屬門市掃碼點餐': 'Pesan QR Gerai',
+    '組合優惠：': 'Promo Paket: ',
+    '離峰優惠：': 'Promo: ',
+    '午休': 'Istirahat',
+    '營業中': 'Buka',
+    '正常營業中': 'Buka Sekarang',
+    '暫停營業': 'Dijeda',
+    '暫停營業中': 'Toko Dijeda',
+    '本店暫停營業中': 'Toko Dijeda',
+    '今日公休 (可預訂)': 'Libur (Pre-order)',
+    '今日已打烊 (可預訂)': 'Tutup (Pre-order)',
+    '今日已打烊': 'Tutup',
+    '開放預訂取餐': 'Pre-order dibuka',
+    '暫停點餐與預訂': 'Pesanan dijeda',
+    '本店目前暫停營業中（暫停現場點餐與預訂服務），僅供瀏覽菜單。': 'Gerai ini sedang dijeda sementara. Menu hanya untuk dilihat.',
+    '目前已打烊／非立即出餐時段，可加入購物車選擇「預訂取餐」': 'Tutup untuk pengambilan langsung. Anda dapat memilih "Pre-order" di keranjang!',
+    '＋ 加入': '+ Tambah',
+    '加入': 'Tambah',
+    '＋ 再選一份': '+ Tambah Lagi',
+    '選規格': 'Pilihan',
+    '已售罄': 'Habis',
+    '售罄': 'Habis',
+    '本日售完': 'Habis Hari Ini',
+    '本日已售完': 'Habis Hari Ini',
+    '長期缺貨': 'Stok Habis',
+    '暫停點餐': 'Dijeda',
+    '今日限量已售罄（明日自動補貨）': 'Kuota harian habis (tersedia lagi besok)',
+    '暫時缺貨（待廠商補貨）': 'Stok sedang kosong sementara',
+    '改點他店 ➔': 'Pindah ➔',
+    '尖峰排隊偵測・智慧分流建議': 'Saran Antrean Pintar',
+    '領優惠免排隊點餐 ➔': 'Pesan Sekarang ➔',
+    // 分類與常見客製詞彙
+    '飯捲類': 'Kimbap & Nasi Gulung',
+    '海苔飯捲類': 'Kimbap',
+    '蔥抓餅類': 'Martabak Daun Bawang',
+    '抓餅類': 'Martabak Daun Bawang',
+    '酥炸類': 'Gorengan Renyah',
+    '炸物類': 'Gorengan',
+    '點心類': 'Camilan',
+    '湯品類': 'Sup',
+    '湯類': 'Sup',
+    '飲品類': 'Minuman',
+    '飲料類': 'Minuman',
+    '飲料': 'Minuman',
+    '飲品': 'Minuman',
+    '冷飲類': 'Minuman Dingin',
+    '熱飲類': 'Minuman Hangat',
+    '茶飲類': 'Minuman Teh',
+    '咖啡類': 'Kopi',
+    '麵類': 'Mi',
+    '麵食類': 'Mi',
+    '飯類': 'Menu Nasi',
+    '便當類': 'Kotak Bento',
+    '主餐類': 'Menu Utama',
+    '主食類': 'Menu Utama',
+    '套餐類': 'Paket Kombo',
+    '小菜類': 'Lauk Pendamping',
+    '單點': 'Satuan',
+    '單點類': 'Satuan',
+    '加點類': 'Tambahan',
+    '輕食類': 'Makanan Ringan',
+    '素食類': 'Vegetarian',
+    '其他': 'Lainnya',
+    '招牌主餐': 'Menu Andalan',
+    '主廚推薦': 'Rekomendasi Koki',
+    '必點人氣': 'Populer',
+    '招牌必點': 'Andalan',
+    '新上市': 'Baru',
+    '限定': 'Terbatas',
+    '人氣加料': 'Topping Tambahan',
+    '加料': 'Tambah Topping',
+    '客製': 'Kustomisasi',
+    '辣度選擇': 'Tingkat Pedas',
+    '不辣': 'Tidak Pedas',
+    '微辣': 'Sedikit Pedas',
+    '小辣': 'Pedas Ringan',
+    '中辣': 'Pedas Sedang',
+    '大辣': 'Sangat Pedas',
+    '甜度': 'Tingkat Manis',
+    '甜度調整': 'Tingkat Manis',
+    '正常甜': 'Manis Normal',
+    '少糖': 'Kurang Gula',
+    '微糖': 'Sedikit Gula',
+    '無糖': 'Tanpa Gula',
+    '冰塊': 'Tingkat Es',
+    '冰塊調整': 'Tingkat Es',
+    '正常冰': 'Es Normal',
+    '少冰': 'Sedikit Es',
+    '微冰': 'Es Sangat Sedikit',
+    '去冰': 'Tanpa Es',
+    '溫熱': 'Hangat / Panas',
+    '加起司': 'Tambah Keju',
+    '加九層': 'Tambah Kemangi',
+    '加九層塔': 'Tambah Daun Kemangi',
+    '加薯餅': 'Tambah Hash Brown',
+    '加卡拉': 'Tambah Ayam Krispi',
+    '不醬油': 'Tanpa Kecap Asin',
+    '不胡椒': 'Tanpa Lada',
+    '不要蔥花': 'Tanpa Daun Bawang',
+    '免醬料': 'Tanpa Saus',
+    '原味胡椒': 'Garam & Lada',
+    '主食份量': 'Porsi Nasi',
+    '正常飯量': 'Nasi Normal',
+    '飯少(減醣)': 'Kurangi Nasi',
+    '大盛加飯': 'Tambah Nasi',
+    '麵條份量': 'Porsi Mi',
+    '加麵大碗': 'Tambah Mi',
+    // 規格彈窗
+    '基本價格': 'Harga Dasar',
+    '可選數量加購': 'Pilih Jumlah',
+    '必選單選': 'Wajib',
+    '可多選': 'Opsional',
+    '單品客製備註（選填，例如：不要蔥、醬料分開、去冰）': 'Catatan Menu (Opsional)',
+    '僅針對此道餐點之特別需求...': 'Permintaan khusus untuk menu ini...',
+    '儲存變更': 'Simpan Perubahan',
+    '確認加入': 'Tambah ke Keranjang',
+    '請完成必選項目': 'Silakan pilih opsi wajib',
+    // 購物車與結帳
+    '查看購物車': 'Lihat Keranjang',
+    '購物車': 'Keranjang',
+    '購物車目前沒有餐點': 'Keranjang Anda kosong',
+    '去挑選餐點': 'Lihat Menu',
+    '前往挑選餐點': 'Lihat Menu',
+    '確認餐點': 'Cek Pesanan',
+    '取餐與付款': 'Ambil & Bayar',
+    '取餐付款': 'Pembayaran',
+    '請檢查以下資訊': 'Periksa pesanan Anda',
+    '備註': 'Catatan',
+    '改規格': 'Ubah',
+    '刪除': 'Hapus',
+    '移除': 'Hapus',
+    '清空': 'Kosongkan',
+    '完成': 'Selesai',
+    '輸入單品備註（如：不要蔥、醬分開）': 'Catatan (cth. tanpa daun bawang)',
+    '不需贈品': 'Lewati',
+    'AI 推薦加點': 'Rekomendasi Tambahan',
+    '需要免洗餐具': 'Alat Makan Sekali Pakai',
+    '一次性免洗餐具': 'Alat Makan Sekali Pakai',
+    '免費': 'Gratis',
+    '用餐方式': 'Cara Makan',
+    '內用': 'Makan di Tempat',
+    '內用自取': 'Makan di Tempat',
+    '外帶': 'Bawa Pulang',
+    '外帶自取': 'Bawa Pulang',
+    '外帶 +$1': 'Bawa Pulang +$1',
+    '裝同一袋': 'Satu Kantong',
+    '分開裝': 'Kantong Terpisah',
+    '總計': 'Total',
+    '總計金額': 'Total',
+    '餐點小計': 'Subtotal',
+    '外帶盒': 'Kotak Bawa Pulang',
+    '免洗餐具': 'Alat Makan',
+    '優惠折抵': 'Diskon',
+    '櫃檯手動折讓': 'Diskon Kasir',
+    '下一步 · 去結帳 ➔': 'Lanjut · Bayar ➔',
+    '返回': 'Kembali',
+    '取餐時間': 'Waktu Pengambilan',
+    '立即製作': 'Buat Sekarang',
+    '預訂取餐': 'Pre-order',
+    '日期': 'Tanggal',
+    '時段': 'Slot Waktu',
+    '手機號碼': 'Nomor HP',
+    '請輸入完整手機號碼，例如：0912345678': 'Masukkan nomor HP, cth. 0912345678',
+    '必填': 'Wajib',
+    '選填': 'Opsional',
+    '付款方式': 'Metode Pembayaran',
+    '現金／現場付款': 'Tunai / Bayar di Kasir',
+    '現場付現或掃立牌 LINE Pay': 'Tunai atau scan QR LINE Pay di kasir',
+    '取餐時於櫃檯付款': 'Bayar di kasir saat ambil',
+    '現場櫃檯付現': 'Tunai di Kasir',
+    '現場現金': 'Tunai',
+    '取餐付現': 'Tunai Saat Ambil',
+    '線上 LINE Pay': 'LINE Pay Online',
+    '立即線上付款，免排隊結帳': 'Bayar online sekarang',
+    '內用餐後結帳': 'Bayar Setelah Makan',
+    '用餐完畢後至櫃檯結帳': 'Bayar di kasir setelah makan',
+    '備註 / 統一編號 / 優惠碼': 'Catatan / NPWP / Kode Promo',
+    '備註 / 統一編號': 'Catatan / NPWP',
+    '收合': 'Tutup',
+    '展開': 'Buka',
+    '新增': 'Tambah',
+    '已填寫': 'Diisi',
+    '訂單備註': 'Catatan Pesanan',
+    '例：飯少、湯分開、不要蔥': 'Cth. nasi sedikit, saus dipisah',
+    '統一編號（8 碼）': 'ID Pajak Taiwan (8 digit)',
+    '統編': 'ID Pajak',
+    '優惠碼': 'Kode Promo',
+    '輸入優惠碼': 'Masukkan kode',
+    '套用': 'Pakai',
+    '訂單傳送中...': 'Mengirim...',
+    '訂單傳送中，請勿重複點擊...': 'Mengirim pesanan, mohon tunggu...',
+    '確認送出訂單': 'Kirim Pesanan',
+    '確認餐點並送出訂單': 'Kirim Pesanan',
+    'LINE Pay 付款': 'Pembayaran LINE Pay',
+    '點擊下方按鈕將跳轉至 LINE Pay 完成付款': 'Tekan tombol di bawah untuk lanjut ke LINE Pay',
+    '前往付款': 'Bayar Sekarang',
+    '改用現場櫃檯付現': 'Ganti ke Tunai di Kasir',
+    // 我的訂單與查單
+    '跨裝置找回訂單（防偽核銷碼 或 取餐號 + 手機末 3 碼）': 'Cari pesanan (Kode 6 karakter atau No. Ambil + 3 digit akhir HP)',
+    '輸入 6 碼防偽碼或取餐號': 'Kode 6 karakter atau No. Ambil',
+    '6碼防偽碼 或 4碼取餐號': 'Kode 6 karakter atau No. Ambil',
+    '防偽核銷碼 或 4碼取餐號': 'Kode Verifikasi atau No. Ambil',
+    '手機末 3 碼': '3 digit akhir HP',
+    '手機末 3 碼（使用取餐號查詢時填寫）': '3 digit akhir nomor HP',
+    '驗證找回': 'Cari',
+    '立即驗證並找回取餐單': 'Temukan Pesanan Saya',
+    '目前本機尚無進行中或歷史點餐紀錄': 'Belum ada pesanan di perangkat ini',
+    '若使用其他裝置點餐，可於上方輸入防偽核銷碼或取餐號找回。': 'Pesan di perangkat lain? Masukkan kode verifikasi di atas.',
+    '查看憑證 →': 'Tiket →',
+    '查看取餐單 ➔': 'Tiket ➔',
+    '開啟訂單匣 ➔': 'Pesanan Saya ➔',
+    '點此查看憑證': 'Lihat tiket',
+    '已取消': 'Dibatalkan',
+    '可取餐': 'Siap Diambil',
+    '製作中': 'Sedang Dimasak',
+    '已完成': 'Selesai',
+    '已付款': 'Lunas',
+    '已接單待排程': 'Terjadwal',
+    '待付款確認': 'Menunggu Pembayaran',
+    // 電子取餐憑證
+    '防偽動態電子取餐憑證': 'Tiket Pengambilan Terverifikasi',
+    '推播已綁定': 'Notifikasi Aktif',
+    '綁定取餐推播': 'Hubungkan Notifikasi',
+    '您的專屬取餐流水號': 'Nomor Pengambilan Anda',
+    '櫃檯自取號碼牌': 'Nomor Pengambilan',
+    '您的餐點已經做好囉！': 'Pesanan Anda sudah siap!',
+    '您點的餐點已可取餐！(點此開啟 QR 憑證)': 'Pesanan siap diambil! (Ketuk untuk QR)',
+    '廚房正為您製作餐點中': 'Dapur sedang menyiapkan pesanan Anda',
+    '您點的餐點正在廚房製作中': 'Dapur sedang menyiapkan pesanan Anda',
+    '待櫃檯確認付款後排程': 'Menunggu konfirmasi pembayaran kasir',
+    '已接單待排程（將於取餐前自動推入廚房）': 'Terjadwal (otomatis diproses sebelum jam ambil)',
+    '已完成取餐，祝您用餐愉快！': 'Sudah diambil! Selamat menikmati!',
+    '防漏單必開：啟用取餐背景通知與震動': 'Aktifkan notifikasi pengambilan',
+    '開啟後即使切換 App 或鎖屏，餐點做好時手機會立刻通知提醒（預設不播語音，不打擾上課）。': 'Dapatkan notifikasi instan meski layar mati (tanpa suara secara default).',
+    '一鍵開啟取餐提醒': 'Aktifkan Notifikasi',
+    '取餐提醒音效模式（預設關閉語音，避免課堂尷尬）': 'Mode Suara Notifikasi (Suara nonaktif default)',
+    '提示音': 'Nada',
+    '靜音震動': 'Getar Saja',
+    '語音播報': 'Suara',
+    '目前叫號': 'Dipanggil',
+    '準備中': 'Dimasak',
+    '前方等候': 'Di Depan Anda',
+    '輪到您了': 'Giliran Anda',
+    '預約排程': 'Terjadwal',
+    '預估剩餘': 'Estimasi',
+    '立即取餐': 'Ambil Sekarang',
+    '伺服器 HMAC 簽章防偽核銷碼': 'Kode Verifikasi 6 Karakter',
+    '防偽核銷碼': 'Kode',
+    '核銷碼': 'Kode',
+    '領餐時請供店員掃描下方 QR Code 或核對此 6 碼': 'Tunjukkan kode QR di bawah atau kode 6 karakter ini di kasir',
+    '訂單憑證': 'ID Pesanan',
+    '下單時間': 'Waktu Pesan',
+    '手機末碼': '3 Digit HP',
+    '店家櫃檯即時通知': 'Pesan dari Kasir',
+    '已接單': 'Diterima',
+    '排程候鍋': 'Terjadwal',
+    '廚房製作': 'Dimasak',
+    '叫號取餐': 'Ambil',
+    '訂單狀態歷程時間軸': 'Riwayat Status Pesanan',
+    '點餐明細': 'Rincian Pesanan',
+    '取餐時段': 'Slot Ambil',
+    '顧客追蹤 & 櫃檯核銷 QR Code': 'Kode QR Pelacakan & Pengambilan',
+    '手機相機掃描即可開啟此訂單即時追蹤網頁；取餐時出示供店家平板鏡頭掃描秒速核銷。': 'Pindai untuk pantau status langsung atau tunjukkan di kasir saat ambil.',
+    '複製訂單網址': 'Salin Tautan',
+    '電子收據小票': 'Struk',
+    '立即刷新狀態': 'Segarkan',
+    '再買一次': 'Pesan Lagi',
+    '取消此預訂單': 'Batalkan Pre-order',
+    '取消預訂訂單': 'Batalkan Pre-order',
+    '確定取消訂單': 'Konfirmasi Batal',
+    '返回學餐菜單': 'Kembali ke Menu',
+    '我知道了，立即前往櫃檯領取': 'Mengerti, menuju kasir',
+    '取消': 'Batal',
+    '確認': 'Konfirmasi',
+    '關閉': 'Tutup',
+    '儲存': 'Simpan',
+    '編輯': 'Edit',
+    '發送': 'Kirim',
+    '分': 'mnt',
+    '分鐘': 'mnt',
+    '份': 'item',
+    // AI 選餐顧問
+    '智慧選餐顧問': 'Asisten Menu AI',
+    'MealFlow 快速條件篩選助手': 'Asisten Cepat MealFlow',
+    '推薦一鍵點餐': 'Rekomendasi 1-Klik',
+    '點選此餐點 ➔': 'Pesan Ini ➔',
+    '其他快取選擇：': 'Pilihan Cepat Lainnya:',
+    '清空對話': 'Hapus Chat',
+    '我只剩 10 分鐘就要上課，推薦最快拿到的主餐': 'Saya hanya punya 10 menit sebelum kuliah, rekomendasikan menu tercepat',
+    '預算 100 元以內、有優惠的超值正餐': 'Menu hemat di bawah NT$100',
+    '運動完想吃高蛋白質的大份量肉食主餐': 'Menu tinggi protein porsi besar setelah olahraga',
+    '想吃韓式、椒麻或辣味，且不用排隊的餐點': 'Menu pedas atau ala Korea tanpa antre lama'
+  }
+};
+
+function matchExtraLocaleDynamicPattern(zhStr, lang) {
+  const s = String(zhStr || '').trim();
+  if (!s || !EXTRA_UI_LOCALES[lang]) return null;
+  let m;
+
+  if ((m = s.match(/^(?:順暢・)?約\s*(\d+)\s*分(?:鐘)?取餐$/)) || (m = s.match(/^(?:適中・)?約\s*(\d+)\s*分$/))) {
+    const map = { fr: `~${m[1]} min`, ms: `~${m[1]} min`, vi: `~${m[1]} phút`, id: `~${m[1]} mnt` };
+    return map[lang];
+  }
+  if ((m = s.match(/^忙碌・約\s*(\d+)\s*分$/))) {
+    const map = { fr: `Affluence ~${m[1]} min`, ms: `Sibuk ~${m[1]}m`, vi: `Đông ~${m[1]}p`, id: `Ramai ~${m[1]} mnt` };
+    return map[lang];
+  }
+  if ((m = s.match(/^立即製作（約\s*(\d+)\s*分）$/))) {
+    const map = { fr: `Maintenant (~${m[1]} min)`, ms: `Sekarang (~${m[1]}m)`, vi: `Làm ngay (~${m[1]}p)`, id: `Sekarang (~${m[1]} mnt)` };
+    return map[lang];
+  }
+  if ((m = s.match(/^折\s*\$(\d+)$/))) {
+    const map = { fr: `-$${m[1]}`, ms: `-$${m[1]}`, vi: `Giảm $${m[1]}`, id: `Diskon $${m[1]}` };
+    return map[lang];
+  }
+  if ((m = s.match(/^近\s*14\s*天熱銷\s*Top\s*(\d+)$/i))) {
+    const map = { fr: `Top ${m[1]} (14 j)`, ms: `Top ${m[1]} (14 hari)`, vi: `Top ${m[1]} (14 ngày)`, id: `Top ${m[1]} (14 hari)` };
+    return map[lang];
+  }
+  if ((m = s.match(/^(\d+)\s*道供應中$/))) {
+    const map = { fr: `${m[1]} plats`, ms: `${m[1]} menu`, vi: `${m[1]} món`, id: `${m[1]} menu` };
+    return map[lang];
+  }
+  if ((m = s.match(/^共\s*(\d+)\s*份餐點?$/)) || (m = s.match(/^(\d+)\s*份$/))) {
+    const map = { fr: `${m[1]} art.`, ms: `${m[1]} item`, vi: `${m[1]} món`, id: `${m[1]} item` };
+    return map[lang];
+  }
+  if ((m = s.match(/^(\d+)\s*單$/))) {
+    const map = { fr: `${m[1]} cmd`, ms: `${m[1]} pesanan`, vi: `${m[1]} đơn`, id: `${m[1]} pesanan` };
+    return map[lang];
+  }
+  if ((m = s.match(/^(\d+)\s*進行中$/))) {
+    const map = { fr: `${m[1]} en cours`, ms: `${m[1]} aktif`, vi: `${m[1]} đang xử lý`, id: `${m[1]} aktif` };
+    return map[lang];
+  }
+  if ((m = s.match(/^已選\s*(\d+)(?:\s*項)?$/))) {
+    const map = { fr: `${m[1]} choisi(s)`, ms: `${m[1]} dipilih`, vi: `Đã chọn ${m[1]}`, id: `${m[1]} dipilih` };
+    return map[lang];
+  }
+  if ((m = s.match(/^剩\s*(\d+)\s*份$/))) {
+    const map = { fr: `Reste ${m[1]}`, ms: `Baki ${m[1]}`, vi: `Còn ${m[1]}`, id: `Sisa ${m[1]}` };
+    return map[lang];
+  }
+  if ((m = s.match(/^炸物裝袋（共\s*(\d+)\s*份）$/))) {
+    const map = { fr: `Fritures (${m[1]}) : emballage`, ms: `Gorengan (${m[1]}): pembungkusan`, vi: `Đóng gói đồ chiên (${m[1]} phần)`, id: `Kemasan gorengan (${m[1]} porsi)` };
+    return map[lang];
+  }
+  if ((m = s.match(/^切換其他訂單\s*\((\d+)\)$/))) {
+    const map = { fr: `Autres commandes (${m[1]})`, ms: `Pesanan Lain (${m[1]})`, vi: `Đơn khác (${m[1]})`, id: `Pesanan Lain (${m[1]})` };
+    return map[lang];
+  }
+  if ((m = s.match(/^您的餐點已備妥！請至櫃檯取餐\s*\(已叫號\s*(\d+)\s*次\)$/))) {
+    const map = {
+      fr: `Votre repas est prêt ! Venez au comptoir (Appel #${m[1]})`,
+      ms: `Pesanan siap! Sila ke kaunter (Panggilan #${m[1]})`,
+      vi: `Món đã sẵn sàng! Vui lòng ra quầy nhận (Gọi lần ${m[1]})`,
+      id: `Pesanan siap! Silakan ambil di kasir (Panggilan #${m[1]})`
+    };
+    return map[lang];
+  }
+  if ((m = s.match(/^櫃檯已叫號！請出示下方\s*QR Code\s*或核銷碼\s*([A-Z0-9*]+)\s*領取餐點。$/))) {
+    const map = {
+      fr: `Votre numéro est appelé ! Montrez le QR ou le code ${m[1]} au comptoir.`,
+      ms: `Nombor dipanggil! Tunjukkan QR atau kod ${m[1]} di kaunter.`,
+      vi: `Quầy đã gọi số! Vui lòng xuất trình QR hoặc mã ${m[1]} để nhận món.`,
+      id: `Nomor dipanggil! Tunjukkan QR atau kode ${m[1]} di kasir.`
+    };
+    return map[lang];
+  }
+  if ((m = s.match(/^核銷碼[:：]\s*([A-Z0-9*]+)$/))) {
+    const map = { fr: `Code : ${m[1]}`, ms: `Kod: ${m[1]}`, vi: `Mã: ${m[1]}`, id: `Kode: ${m[1]}` };
+    return map[lang];
+  }
+  if ((m = s.match(/^[（(]滿\s*\$(\d+)[）)]$/))) {
+    const map = { fr: `(Min $${m[1]})`, ms: `(Min $${m[1]})`, vi: `(Tối thiểu $${m[1]})`, id: `(Min $${m[1]})` };
+    return map[lang];
+  }
+  if ((m = s.match(/^最後同步時間[:：]\s*(.+)$/))) {
+    const map = { fr: `Dernière sync : ${m[1]}`, ms: `Segerak terakhir: ${m[1]}`, vi: `Đồng bộ lúc: ${m[1]}`, id: `Sinkron terakhir: ${m[1]}` };
+    return map[lang];
+  }
+  if ((m = s.match(/^第\s*(\d+)\s*次呼叫$/))) {
+    const map = { fr: `Appel #${m[1]}`, ms: `Panggilan #${m[1]}`, vi: `Gọi lần ${m[1]}`, id: `Panggilan #${m[1]}` };
+    return map[lang];
+  }
+  if ((m = s.match(/^已過\s*(\d+)\s*分$/))) {
+    const map = { fr: `${m[1]} min écoulées`, ms: `${m[1]}m berlalu`, vi: `Đã qua ${m[1]} phút`, id: `${m[1]} mnt berlalu` };
+    return map[lang];
+  }
+  if ((m = s.match(/^餐具\(\+\$(\d+)\)$/))) {
+    const map = { fr: `Couverts (+$${m[1]})`, ms: `Alat makan (+$${m[1]})`, vi: `Dụng cụ (+$${m[1]})`, id: `Alat makan (+$${m[1]})` };
+    return map[lang];
+  }
+  if ((m = s.match(/^選餐顧問對話紀錄\s*\((\d+)\s*則\)$/))) {
+    const map = { fr: `Historique IA (${m[1]})`, ms: `Sejarah Sembang (${m[1]})`, vi: `Lịch sử gợi ý (${m[1]})`, id: `Riwayat Asisten (${m[1]})` };
+    return map[lang];
+  }
+  return null;
+}
+
+function lookupExtraLocaleText(zhText, lang) {
+  if (!zhText || !EXTRA_UI_LOCALES[lang]) return null;
+  const key = String(zhText).trim();
+  if (!key) return null;
+  const table = EXTRA_UI_LOCALES[lang];
+  if (table[key] !== undefined) return table[key];
+  if (typeof I18N_DICTIONARY !== 'undefined' && I18N_DICTIONARY[key] && typeof I18N_DICTIONARY[key] === 'object' && I18N_DICTIONARY[key][lang]) {
+    return I18N_DICTIONARY[key][lang];
+  }
+  return matchExtraLocaleDynamicPattern(key, lang);
+}
+
 function t(zhText, enText, jaText, koText) {
   const lang = getCurrentAppLang();
+  if (lang === 'zh-TW') return zhText;
   if (lang === 'en') return enText !== undefined ? enText : zhText;
   if (lang === 'ja') return jaText !== undefined ? jaText : (enText !== undefined ? enText : zhText);
   if (lang === 'ko') return koText !== undefined ? koText : (enText !== undefined ? enText : zhText);
-  return zhText;
+  const extraHit = lookupExtraLocaleText(zhText, lang);
+  if (extraHit !== null) return extraHit;
+  return enText !== undefined ? enText : zhText;
 }
 
 // 1. 精確詞彙對照字典（校區、店家、分類、規格、狀態、支付方式與核心介面詞彙）
@@ -364,19 +1844,21 @@ const I18N_DICTIONARY = {
 };
 
 const DIETARY_TAG_MAP = {
-  SPICY: { zh: '辣', en: 'Spicy', ja: '辛口', ko: '매운맛' },
-  VEG: { zh: '蔬食', en: 'Veg', ja: '野菜・ベジ', ko: '채식' },
-  BEEF: { zh: '含牛', en: 'Beef', ja: '牛肉含', ko: '소고기' },
-  PORK: { zh: '含豬', en: 'Pork', ja: '豚肉含', ko: '돼지고기' },
-  NUTS: { zh: '堅果', en: 'Nuts', ja: 'ナッツ', ko: '견과류' },
-  SEAFOOD: { zh: '海鮮', en: 'Seafood', ja: '海鮮', ko: '해산물' },
-  DAIRY: { zh: '蛋奶', en: 'Dairy/Egg', ja: '卵・乳', ko: '유제품/계란' }
+  SPICY: { zh: '辣', en: 'Spicy', ja: '辛口', ko: '매운맛', fr: 'Épicé', ms: 'Pedas', vi: 'Cay', id: 'Pedas' },
+  VEG: { zh: '蔬食', en: 'Veg', ja: '野菜・ベジ', ko: '채식', fr: 'Végétarien', ms: 'Vegetarian', vi: 'Chay', id: 'Vegetarian' },
+  BEEF: { zh: '含牛', en: 'Beef', ja: '牛肉含', ko: '소고기', fr: 'Bœuf', ms: 'Daging Lembu', vi: 'Thịt bò', id: 'Sapi' },
+  PORK: { zh: '含豬', en: 'Pork', ja: '豚肉含', ko: '돼지고기', fr: 'Porc', ms: 'Daging Babi', vi: 'Thịt heo', id: 'Babi' },
+  NUTS: { zh: '堅果', en: 'Nuts', ja: 'ナッツ', ko: '견과류', fr: 'Noix', ms: 'Kekacang', vi: 'Các loại hạt', id: 'Kacang' },
+  SEAFOOD: { zh: '海鮮', en: 'Seafood', ja: '海鮮', ko: '해산물', fr: 'Fruits de mer', ms: 'Makanan Laut', vi: 'Hải sản', id: 'Seafood' },
+  DAIRY: { zh: '蛋奶', en: 'Dairy/Egg', ja: '卵・乳', ko: '유제품/계란', fr: 'Œuf/Lait', ms: 'Telur/Tenusu', vi: 'Trứng/Sữa', id: 'Telur/Susu' }
 };
 
 function trDietaryTag(code) {
   const rec = DIETARY_TAG_MAP[String(code || '').trim().toUpperCase()];
   if (!rec) return String(code || '');
-  return t(rec.zh, rec.en, rec.ja, rec.ko);
+  const lang = getCurrentAppLang();
+  if (lang === 'zh-TW') return rec.zh;
+  return rec[lang] || rec.en || rec.zh;
 }
 
 // 2. 後端錯誤與系統動態模板（帶參數精準翻譯）
@@ -1001,9 +2483,13 @@ function translateSystemText(rawText) {
   const startIdx = orig.indexOf(trimmed);
   const leadingWs = orig.slice(0, startIdx);
   const trailingWs = orig.slice(startIdx + trimmed.length);
-  const langIdx = lang === 'en' ? 1 : (lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 0));
+  const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
 
-  // 1. 完整精確詞典比對（含純前置 Emoji 符號）
+  // 1. 優先查詢新增語系 (fr/ms/vi/id) 專屬表與完整精確詞典比對
+  const extraExact = EXTRA_UI_LOCALES[lang] ? lookupExtraLocaleText(trimmed, lang) : null;
+  if (extraExact !== null) {
+    return `${leadingWs}${extraExact}${trailingWs}`;
+  }
   const exactDict = I18N_DICTIONARY[trimmed];
   if (exactDict) {
     const tr = typeof exactDict === 'string' ? exactDict : (exactDict[lang] || exactDict.en || trimmed);
@@ -1018,6 +2504,10 @@ function translateSystemText(rawText) {
   if (emojiPrefixMatch) {
     const prefix = emojiPrefixMatch[1].trim();
     const body = emojiPrefixMatch[2].trim();
+    const extraBody = EXTRA_UI_LOCALES[lang] ? lookupExtraLocaleText(body, lang) : null;
+    if (extraBody !== null) {
+      return `${leadingWs}${prefix} ${extraBody}${trailingWs}`;
+    }
     const exactBodyDict = I18N_DICTIONARY[body];
     if (exactBodyDict) {
       const tr = typeof exactBodyDict === 'string' ? exactBodyDict : (exactBodyDict[lang] || exactBodyDict.en || body);
@@ -1063,18 +2553,30 @@ function getActiveStoreI18nDict() {
 
 function lookupSingleTermTranslation(term, lang, storeDict) {
   if (!term) return null;
-  // 1. 優先查詢當前店鋪專屬 AI 翻譯詞庫 (store.i18nDict)
+  // 1. 優先查詢當前店鋪專屬 AI 翻譯詞庫 (store.i18nDict[term][lang])
   if (storeDict && storeDict[term] && typeof storeDict[term] === 'object') {
     const storeHit = storeDict[term];
-    const translated = String(storeHit[lang] || storeHit.en || '').trim();
-    if (translated) return translated;
+    const directLangVal = String(storeHit[lang] || '').trim();
+    if (directLangVal) return directLangVal;
   }
-  // 2. 退回系統靜態詞庫 I18N_DICTIONARY
+  // 2. 新增語系 (fr/ms/vi/id) 查詢靜態 EXTRA_UI_LOCALES
+  if (EXTRA_UI_LOCALES[lang] && EXTRA_UI_LOCALES[lang][term]) {
+    return EXTRA_UI_LOCALES[lang][term];
+  }
+  // 3. 查詢系統靜態詞庫 I18N_DICTIONARY
   const exact = I18N_DICTIONARY[term];
   if (exact) {
-    return typeof exact === 'string' ? exact : (exact[lang] || exact.en || term);
+    if (typeof exact === 'string') return exact;
+    if (exact[lang]) return exact[lang];
   }
-  // 3. 退回系統短語表 UI_PHRASE_EXACT_MAP
+  // 4. 若當前店鋪有該詞條的英文備援，優於空白
+  if (storeDict && storeDict[term] && typeof storeDict[term] === 'object' && storeDict[term].en) {
+    return String(storeDict[term].en).trim();
+  }
+  if (exact && typeof exact === 'object' && exact.en) {
+    return exact.en;
+  }
+  // 5. 退回系統短語表 UI_PHRASE_EXACT_MAP
   const exactPhrase = UI_PHRASE_EXACT_MAP.get(term);
   if (exactPhrase) {
     const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
@@ -1123,6 +2625,13 @@ function trDishName(item) {
   const lang = getCurrentAppLang();
   const baseName = String(item.baseName || item.name || '').trim();
   if (lang !== 'zh-TW') {
+    // 1. 優先讀取可擴充多語物件 item.nameI18n[lang]（支援 en/ja/ko/fr/ms/vi/id）
+    const i18nMap = item.nameI18n && typeof item.nameI18n === 'object' ? item.nameI18n : null;
+    if (i18nMap && i18nMap[lang]) {
+      const mapped = String(i18nMap[lang]).trim();
+      if (mapped) return mapped;
+    }
+    // 2. 向下相容舊欄位 nameEn / nameJa / nameKo
     if (lang === 'en') {
       const enVal = String(item.nameEn || item.name_en || '').trim();
       if (enVal) return enVal;
@@ -1133,11 +2642,17 @@ function trDishName(item) {
       const koVal = String(item.nameKo || item.name_ko || '').trim();
       if (koVal) return koVal;
     }
+    // 3. 退回靜態詞典或新增語系查表
+    if (EXTRA_UI_LOCALES[lang] && EXTRA_UI_LOCALES[lang][baseName]) {
+      return EXTRA_UI_LOCALES[lang][baseName];
+    }
     const exact = I18N_DICTIONARY[baseName];
     if (exact) {
-      return typeof exact === 'string' ? exact : (exact[lang] || exact.en || baseName);
+      if (typeof exact === 'string') return exact;
+      if (exact[lang]) return exact[lang];
     }
-    const fallbackEn = String(item.nameEn || item.name_en || '').trim();
+    // 4. 最後退回英文譯名
+    const fallbackEn = String((i18nMap && i18nMap.en) || item.nameEn || item.name_en || (exact && exact.en) || '').trim();
     if (fallbackEn) return fallbackEn;
   }
   return baseName;
@@ -1221,7 +2736,7 @@ function syncHeaderLanguageControls() {
   if (sel && sel.value !== lang) sel.value = lang;
   const legacyBtn = document.getElementById('headerLangToggleBtn');
   if (legacyBtn) {
-    const labelMap = { 'zh-TW': '繁中', 'en': 'EN', 'ja': '日本語', 'ko': '한국어' };
+    const labelMap = { 'zh-TW': '繁中', 'en': 'EN', 'ja': '日本語', 'ko': '한국어', 'fr': 'FR', 'ms': 'BM', 'vi': 'VI', 'id': 'ID' };
     const globeSvg = typeof window.mfIcon === 'function' ? window.mfIcon('globe', 'header-lang-globe') + ' ' : '';
     legacyBtn.innerHTML = globeSvg + (labelMap[lang] || '繁中');
   }
@@ -1302,7 +2817,7 @@ function applyDomSystemTranslation(rootEl) {
 }
 
 function setAppLanguage(nextLang) {
-  const allowed = ['zh-TW', 'en', 'ja', 'ko'];
+  const allowed = SUPPORTED_APP_LANGS;
   const cleanLang = allowed.includes(nextLang) ? nextLang : 'zh-TW';
   if (typeof state !== 'undefined' && state) {
     state.lang = cleanLang;
@@ -1321,13 +2836,17 @@ function setAppLanguage(nextLang) {
     'zh-TW': '已切換為繁體中文介面',
     'en': 'Switched to English interface',
     'ja': '日本語インターフェースに切り替えました',
-    'ko': '한국어 인터페이스로 변경되었습니다'
+    'ko': '한국어 인터페이스로 변경되었습니다',
+    'fr': 'Interface passée en français',
+    'ms': 'Ditukar kepada Bahasa Melayu',
+    'vi': 'Đã chuyển sang Tiếng Việt',
+    'id': 'Beralih ke Bahasa Indonesia'
   };
   if (typeof showToast === 'function') showToast(msgMap[cleanLang] || msgMap['zh-TW']);
 }
 
 function toggleAppLanguage() {
-  const order = ['zh-TW', 'en', 'ja', 'ko'];
+  const order = SUPPORTED_APP_LANGS;
   const cur = getCurrentAppLang();
   const next = order[(order.indexOf(cur) + 1) % order.length];
   setAppLanguage(next);

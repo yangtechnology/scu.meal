@@ -8861,6 +8861,12 @@ async function runAiTranslateStoreMenu(forceAll = false) {
         if (hit.nameEn) m.nameEn = hit.nameEn;
         if (hit.nameJa) m.nameJa = hit.nameJa;
         if (hit.nameKo) m.nameKo = hit.nameKo;
+        if (hit.nameI18n && typeof hit.nameI18n === 'object') {
+          m.nameI18n = {
+            ...(m.nameI18n && typeof m.nameI18n === 'object' ? m.nameI18n : {}),
+            ...hit.nameI18n
+          };
+        }
         if (hit.i18nHash) m.i18nHash = hit.i18nHash;
       });
       state.lastLocalStoreConfigUpdateTs = Date.now();
@@ -8932,6 +8938,10 @@ function renderMerchantSettingsPanel(store) {
               <option value="en" ${state.lang === 'en' ? 'selected' : ''}>English</option>
               <option value="ja" ${state.lang === 'ja' ? 'selected' : ''}>日本語</option>
               <option value="ko" ${state.lang === 'ko' ? 'selected' : ''}>한국어</option>
+              <option value="fr" ${state.lang === 'fr' ? 'selected' : ''}>Français</option>
+              <option value="ms" ${state.lang === 'ms' ? 'selected' : ''}>Bahasa Melayu</option>
+              <option value="vi" ${state.lang === 'vi' ? 'selected' : ''}>Tiếng Việt</option>
+              <option value="id" ${state.lang === 'id' ? 'selected' : ''}>Bahasa Indonesia</option>
             </select>
           </div>
           <div class="mobile-quick-actions-grid">
@@ -8963,9 +8973,9 @@ function renderMerchantSettingsPanel(store) {
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('新增餐點', 'Add Menu Item', 'メニューを追加', '메뉴 추가')}</h3>
-            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)">
+            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)" title="${t('自動將全店菜名、分類、客製選項與組合優惠補齊 7 國多語（英／日／韓／法／馬／越／印），已翻譯品項不重複消耗 Token', 'Auto-translate all dishes, categories, options & combo deals into 7 languages (EN/JA/KO/FR/MS/VI/ID)')}">
               ${typeof mfIcon === 'function' ? mfIcon('globe') : ''}
-              <span>${state.aiMenuTranslating ? t('AI 翻譯中...', 'Translating...') : t('AI 一鍵翻譯菜單（英／日／韓）', 'AI Translate Menu (EN/JA/KO)')}</span>
+              <span>${state.aiMenuTranslating ? t('AI 7 國多語翻譯中...', 'Translating (7 langs)...') : t('AI 一鍵翻譯菜單（7 國多語：英／日／韓／法／馬／越／印）', 'AI Translate Menu (7 Langs: EN/JA/KO/FR/MS/VI/ID)')}</span>
             </button>
           </div>
           ${(function () {
@@ -9079,7 +9089,28 @@ function renderMerchantSettingsPanel(store) {
                       ${m.soldOutGroup ? `<span class="mgr-menu-group-badge" title="${t('連動售完群組', 'Linked sold-out group')}">${escapeHtml(m.soldOutGroup)}</span>` : ''}
                       ${isSoldOut ? `<span class="sold-out-ribbon" style="${m.soldOutType === 'PERMANENT' ? 'background:#DC2626;' : 'background:#D97706;'}">${m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out of Stock', '長期品切', '장기 품절') : t('本日售完', 'Sold Out Today', '本日完売', '오늘 품절')}</span>` : (m.tag ? `<span data-dish-name="1" class="mgr-menu-tag-badge">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(m.tag) : m.tag))}</span>` : '')}
                       ${dLimit > 0 ? `<span class="mgr-menu-limit-badge">${t(`限量 ${dLimit} 份`, `Limit ${dLimit}`, `限定${dLimit}`, `한정 ${dLimit}`)}${m.remainingToday !== null && m.remainingToday !== undefined ? ` (${t('剩', 'Left', '残', '잔여')}:${m.remainingToday})` : ''}</span>` : ''}
-                      ${(m.nameEn && m.nameJa && m.nameKo) ? `<span class="mgr-menu-i18n-badge" title="${escapeHtml(`${m.nameEn} / ${m.nameJa} / ${m.nameKo}`)}">EN·JA·KO</span>` : ''}
+                      ${(function () {
+                        const i18nMap = (m.nameI18n && typeof m.nameI18n === 'object') ? m.nameI18n : {};
+                        const langVals = {
+                          en: String(i18nMap.en || m.nameEn || '').trim(),
+                          ja: String(i18nMap.ja || m.nameJa || '').trim(),
+                          ko: String(i18nMap.ko || m.nameKo || '').trim(),
+                          fr: String(i18nMap.fr || '').trim(),
+                          ms: String(i18nMap.ms || '').trim(),
+                          vi: String(i18nMap.vi || '').trim(),
+                          id: String(i18nMap.id || '').trim()
+                        };
+                        const all7 = ['en', 'ja', 'ko', 'fr', 'ms', 'vi', 'id'].every(k => Boolean(langVals[k]));
+                        if (all7) {
+                          const preview = `EN: ${langVals.en} | JA: ${langVals.ja} | KO: ${langVals.ko} | FR: ${langVals.fr} | MS: ${langVals.ms} | VI: ${langVals.vi} | ID: ${langVals.id}`;
+                          return `<span class="mgr-menu-i18n-badge" title="${escapeHtml(preview)}">7 語</span>`;
+                        }
+                        if (langVals.en && langVals.ja && langVals.ko) {
+                          const preview3 = `${langVals.en} / ${langVals.ja} / ${langVals.ko}（尚缺法／馬／越／印，可點上方 AI 一鍵翻譯補齊）`;
+                          return `<span class="mgr-menu-i18n-badge" style="background:#FEF3C7; color:#92400E; border-color:#FDE68A;" title="${escapeHtml(preview3)}">3 語</span>`;
+                        }
+                        return '';
+                      })()}
                     </div>
                     <div data-dish-name="1" class="mgr-menu-name">${escapeHtml(trDishName(m))}</div>
                   </div>
