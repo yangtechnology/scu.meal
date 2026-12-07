@@ -1,7 +1,7 @@
 // =========================================================================
 // MealFlow v26.0 — 潔淨高效 PWA Service Worker（徹底防止舊版 JS/CSS 快取回退）
 // =========================================================================
-const CACHE_NAME = 'mealflow-pwa-v26.23';
+const CACHE_NAME = 'mealflow-pwa-v26.24';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -13,11 +13,11 @@ const APP_SHELL_ASSETS = [
   './board/index.html',
   './board/qr.js?v=26.0',
   './board/manifest.json',
-  './styles.css?v=26.23',
-  './icons.js?v=26.23',
-  './i18n.js?v=26.23',
-  './app.js?v=26.23',
-  './merchant.js?v=26.23',
+  './styles.css?v=26.24',
+  './icons.js?v=26.24',
+  './i18n.js?v=26.24',
+  './app.js?v=26.24',
+  './merchant.js?v=26.24',
   './jsQR.min.js',
   './logo-icon.jpg',
   './logo-text.png',

@@ -8294,3 +8294,591 @@ body.xp2-mode .modal-overlay {
     font-size: 14px;
   }
 }
+
+/* ==================== v26.24 商用 SaaS 首頁 / 可解釋 AI / 斷網韌性橫幅 ==================== */
+.portal-saas-shell {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 4px 48px;
+  background: #FAFAF9;
+  color: #0F172A;
+}
+
+.portal-hero-section {
+  background: #FFFFFF;
+  border: 1px solid #E7E5E4;
+  border-radius: 22px;
+  padding: 44px 32px 40px;
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.portal-hero-brand-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.portal-hero-logo-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: contain;
+}
+
+.portal-hero-logo-text {
+  height: 32px;
+  width: auto;
+  object-fit: contain;
+}
+
+.portal-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #FFF7ED;
+  color: #C2410C;
+  border: 1px solid #FED7AA;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  margin-bottom: 18px;
+}
+
+.portal-hero-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #FF5A1F;
+  flex-shrink: 0;
+}
+
+.portal-hero-title {
+  font-size: clamp(1.55rem, 3.2vw, 2.35rem);
+  font-weight: 950;
+  color: #0F172A;
+  line-height: 1.28;
+  letter-spacing: -0.025em;
+  max-width: 780px;
+  margin: 0 auto 14px;
+}
+
+.portal-hero-subtitle {
+  font-size: clamp(0.92rem, 1.5vw, 1.05rem);
+  color: #475569;
+  line-height: 1.65;
+  max-width: 640px;
+  margin: 0 auto 28px;
+  font-weight: 500;
+}
+
+.portal-hero-cta-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.portal-cta-primary,
+.portal-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border-radius: 12px;
+  font-size: 0.94rem;
+  font-weight: 900;
+  text-decoration: none;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.portal-cta-primary {
+  background: #FF5A1F;
+  color: #FFFFFF;
+  border: 1.5px solid #FF5A1F;
+}
+
+.portal-cta-primary:hover {
+  background: #EA580C;
+  border-color: #EA580C;
+  transform: translateY(-1px);
+}
+
+.portal-cta-secondary {
+  background: #FFFFFF;
+  color: #0F172A;
+  border: 1.5px solid #CBD5E1;
+}
+
+.portal-cta-secondary:hover {
+  background: #F8FAFC;
+  border-color: #0F172A;
+  transform: translateY(-1px);
+}
+
+.portal-section-block {
+  margin-bottom: 32px;
+}
+
+.portal-section-head {
+  margin-bottom: 16px;
+}
+
+.portal-section-eyebrow {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #FF5A1F;
+  margin-bottom: 4px;
+}
+
+.portal-section-title {
+  font-size: clamp(1.2rem, 2.2vw, 1.5rem);
+  font-weight: 950;
+  color: #0F172A;
+  letter-spacing: -0.02em;
+  margin-bottom: 4px;
+}
+
+.portal-section-sub {
+  font-size: 0.88rem;
+  color: #475569;
+  line-height: 1.6;
+}
+
+.portal-arch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.portal-arch-card {
+  background: #FFFFFF;
+  border: 1px solid #E7E5E4;
+  border-radius: 18px;
+  padding: 24px;
+}
+
+.portal-arch-card.deterministic {
+  border-top: 3px solid #0F172A;
+}
+
+.portal-arch-card.ai-engine {
+  border-top: 3px solid #FF5A1F;
+}
+
+.portal-arch-head {
+  margin-bottom: 16px;
+}
+
+.portal-arch-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+
+.portal-arch-badge.dark {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.portal-arch-badge.brand {
+  background: #FFF7ED;
+  color: #C2410C;
+}
+
+.portal-arch-head h3 {
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: #0F172A;
+  line-height: 1.4;
+}
+
+.portal-arch-list,
+.portal-ai-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.portal-arch-list li,
+.portal-ai-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.portal-arch-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #F1F5F9;
+  color: #0F172A;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.portal-ai-num {
+  font-size: 0.72rem;
+  font-weight: 950;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #FF5A1F;
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  border-radius: 6px;
+  padding: 2px 6px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.portal-arch-list strong,
+.portal-ai-list strong {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 850;
+  color: #0F172A;
+  margin-bottom: 2px;
+}
+
+.portal-arch-list p,
+.portal-ai-list p {
+  font-size: 0.8rem;
+  color: #64748B;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.portal-proof-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.portal-proof-card {
+  background: #FFFFFF;
+  border: 1px solid #E7E5E4;
+  border-radius: 16px;
+  padding: 20px;
+}
+
+.portal-proof-kicker {
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: #FF5A1F;
+  margin-bottom: 8px;
+}
+
+.portal-proof-title {
+  font-size: 1.16rem;
+  font-weight: 950;
+  color: #0F172A;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  margin-bottom: 8px;
+}
+
+.portal-proof-desc {
+  font-size: 0.8rem;
+  color: #64748B;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.portal-terminals-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.portal-terminal-link {
+  text-decoration: none;
+  color: inherit;
+  display: flex;
+}
+
+.portal-terminal-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #FFFFFF;
+  border: 1.5px solid #E7E5E4;
+  border-radius: 18px;
+  padding: 22px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.portal-terminal-card:hover {
+  transform: translateY(-2px);
+}
+
+.portal-terminal-card.accent-brand:hover { border-color: #FF5A1F; }
+.portal-terminal-card.accent-dark:hover { border-color: #0F172A; }
+.portal-terminal-card.accent-green:hover { border-color: #059669; }
+
+.portal-terminal-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.portal-terminal-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.portal-terminal-icon.brand { background: #FFF7ED; color: #FF5A1F; }
+.portal-terminal-icon.dark { background: #F1F5F9; color: #0F172A; }
+.portal-terminal-icon.green { background: #ECFDF5; color: #059669; }
+
+.portal-terminal-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #64748B;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.portal-terminal-card h3 {
+  font-size: 1.04rem;
+  font-weight: 900;
+  color: #0F172A;
+  margin-bottom: 8px;
+}
+
+.portal-terminal-card p {
+  font-size: 0.82rem;
+  color: #64748B;
+  line-height: 1.6;
+  margin: 0 0 18px;
+  flex: 1;
+}
+
+.portal-terminal-cta {
+  font-size: 0.84rem;
+  font-weight: 900;
+}
+
+.portal-terminal-cta.brand { color: #FF5A1F; }
+.portal-terminal-cta.dark { color: #0F172A; }
+.portal-terminal-cta.green { color: #059669; }
+
+/* 學生端可解釋 AI 候餐面板 */
+.wait-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.prep-explain-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #FFFFFF;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.prep-explain-trigger:hover,
+.prep-explain-trigger.open {
+  border-color: #FF5A1F;
+  color: #C2410C;
+  background: #FFF7ED;
+}
+
+.prep-explain-card {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  background: #FAFAF9;
+  border: 1px solid #E7E5E4;
+  border-left: 3px solid #FF5A1F;
+  border-radius: 12px;
+}
+
+.prep-explain-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #0F172A;
+  margin-bottom: 8px;
+}
+
+.prep-explain-result {
+  color: #C2410C;
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+}
+
+.prep-explain-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.prep-explain-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.prep-explain-label {
+  flex-shrink: 0;
+  min-width: 78px;
+  font-weight: 850;
+  color: #64748B;
+}
+
+.prep-explain-val {
+  color: #0F172A;
+  font-weight: 700;
+}
+
+/* 店家分析頁 AI 備料運作機制條 */
+.ai-prep-mech-bar {
+  font-size: 0.76rem;
+  font-weight: 750;
+  color: #475569;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 9px;
+  padding: 7px 11px;
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+/* 店家 POS / KDS 斷網韌性橫幅 */
+.offline-resilience-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  margin-bottom: 10px;
+  font-size: 0.8rem;
+  font-weight: 850;
+  line-height: 1.45;
+}
+
+.offline-resilience-banner.is-offline {
+  background: #78350F;
+  color: #FEF3C7;
+  border: 1.5px solid #D97706;
+}
+
+.offline-resilience-banner.is-pending-sync {
+  background: #EFF6FF;
+  color: #1E3A8A;
+  border: 1.5px solid #60A5FA;
+}
+
+.offline-resilience-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.offline-resilience-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.offline-sync-now-btn {
+  border: none;
+  background: #2563EB;
+  color: #FFFFFF;
+  padding: 7px 14px;
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.offline-sync-now-btn:hover {
+  background: #1D4ED8;
+}
+
+.offline-sync-now-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+@media (max-width: 820px) {
+  .portal-arch-grid,
+  .portal-proof-grid,
+  .portal-terminals-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-hero-section {
+    padding: 28px 18px 26px;
+  }
+
+  .portal-hero-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .portal-cta-primary,
+  .portal-cta-secondary {
+    width: 100%;
+  }
+}
+
+body.portal-mode-active {
+  background-color: #FAFAF9;
+}
+
+body.portal-mode-active .container,
+body.portal-mode-active .page-container {
+  max-width: 1120px;
+}

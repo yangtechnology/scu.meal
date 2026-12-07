@@ -29,6 +29,34 @@ const POLL_MAX_BACKOFF_MS = 60000;               // 異常退避上限：60 秒
 
 const STORE_ICONS = {};
 
+// 決賽實戰驗證看板常數（取自 D1 生產資料庫真實營運數據，便於手動微調）
+const PORTAL_PROOF_METRICS = [
+  {
+    kickerZh: '真實場域上線',
+    kickerEn: 'Live Production Deployment',
+    titleZh: '2,100+ 筆真實訂單',
+    titleEn: '2,100+ Real Orders Processed',
+    descZh: '東吳外雙溪 B1 趙班長海苔飯捲實戰運轉，連續通過真實校園午間排隊與取餐考驗。',
+    descEn: "Live daily at SCU Waishuangxi B1 (Capt. Zhao's Kimbap) across real campus lunch rushes."
+  },
+  {
+    kickerZh: '尖峰全鏈路消化力',
+    kickerEn: 'Peak Rush Throughput',
+    titleZh: '單日 262 單 · 單小時 75 單',
+    titleEn: '262 Orders/Day · 75/Peak Hour',
+    descZh: '整合 WebUSB/Serial 熱感直印、LINE Pay V3 與電視叫號看板，高壓尖峰零漏單。',
+    descEn: 'End-to-end WebUSB/Serial thermal printing, LINE Pay V3, and TV call board under peak load.'
+  },
+  {
+    kickerZh: '低成本高韌性',
+    kickerEn: 'Low Cost & High Resilience',
+    titleZh: '8 國多語一鍵翻譯 · 0-Token 快取',
+    titleEn: '8-Lang AI Menu · 0-Token Cache',
+    descZh: '60 道菜單與客製選項雜湊快取不重複消耗 Token；校園瞬斷時櫃檯離線照常開單印單。',
+    descEn: '60-dish hash-cached 8-language menu with zero redundant token spend and offline fail-safe POS.'
+  }
+];
+
 function getStdRiceOptions() {
   return {
     '主食份量': { type: 'radio', choices: [['正常飯量', 0], ['飯少(減醣)', 0], ['大盛加飯', 10]] },
@@ -1336,7 +1364,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.23`;
+    script.src = `${base}merchant.js?v=26.24`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -2340,6 +2368,15 @@ function enrichStoresAndAi() {
     const avgPrep = actualCalibratedPrepMin !== null
       ? Math.max(2, Math.round(theoreticalPrep * 0.65 + actualCalibratedPrepMin * 0.35))
       : theoreticalPrep;
+    const prepExplainMeta = {
+      basePrepMinutes: storeBasePrep,
+      activeWorkload,
+      maxCapacityPer15Min: cap,
+      loadPercentage: loadPct,
+      sampleCount: recentActualDurations.length,
+      actualCalibratedPrepMin,
+      theoreticalPrep
+    };
     const cutleryPrice = s.cutleryPrice !== undefined && s.cutleryPrice !== '' ? Math.max(0, Number(s.cutleryPrice)) : 1;
 
     const draftObj = {
@@ -2366,6 +2403,7 @@ function enrichStoresAndAi() {
       liveCookingCount,
       baseQueueOffset: offset,
       avgPrepMinutes: avgPrep,
+      prepExplainMeta,
       cutleryPrice,
       loadPercentage: loadPct,
       menus: normalizedMenus
@@ -4589,13 +4627,24 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => {
   state.pollFailureCount = 0;
   showToast('網路已恢復連線，正在同步雲端最新訂單狀態...');
-  flushPendingMerchantOfflineOrders().then(() => syncCloud(false));
+  if (state.routeMode === 'store' && state.isMerchantUnlocked && typeof renderMerchantView === 'function') {
+    renderMerchantView();
+  }
+  flushPendingMerchantOfflineOrders().then(() => {
+    syncCloud(false);
+    if (state.routeMode === 'store' && state.isMerchantUnlocked && typeof renderMerchantView === 'function') {
+      renderMerchantView();
+    }
+  });
   scheduleAdaptiveCloudPoll();
 });
 
 window.addEventListener('offline', () => {
   setSyncState('offline', '網路已中斷');
   showToast('偵測到網路中斷，線上結帳需恢復網路後方可送出');
+  if (state.routeMode === 'store' && state.isMerchantUnlocked && typeof renderMerchantView === 'function') {
+    renderMerchantView();
+  }
 });
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -5241,6 +5290,7 @@ function updateBodyScrollLock() {
       if (panel) panel.style.display = (m === 'kds') ? 'block' : 'none';
     });
   }
+  document.body.classList.toggle('portal-mode-active', state.routeMode === 'portal');
   document.body.classList.toggle('store-mode-active', state.routeMode === 'store' || state.routeMode === 'board');
   document.body.classList.toggle('merchant-mobile-compact', isMobileCompact);
   document.body.classList.toggle('merchant-unlocked', Boolean(state.routeMode === 'store' && state.isMerchantUnlocked));
@@ -6158,80 +6208,196 @@ function cancelOnlinePaymentModal() {
 function renderPortalView() {
   const orderUrl = getOrderPageUrl();
   const storeUrl = getStorePageUrl();
+  const boardUrl = getBaseRootUrl() + 'board/?store=' + encodeURIComponent(state.merchantStoreId || 'S01');
+  const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
 
   const box = document.getElementById('portalContentBox') || document.getElementById('viewPortal');
   if (!box) return;
-  box.innerHTML = `
-    <div style="text-align:center; padding: 18px 0 22px;">
-      <div style="display:flex; justify-content:center; align-items:center; gap:12px; margin-bottom:12px;">
-        <img src="./logo-icon.jpg" alt="MealFlow Icon" style="width:52px; height:52px; object-fit:contain; border-radius:12px;">
-        <img src="./logo-text.png" alt="MealFlow" style="height:38px; width:auto; object-fit:contain;">
-      </div>
-      <div style="display:inline-block; background:#EEF2FF; color:#4338CA; font-weight:800; font-size:0.78rem; padding:4px 12px; border-radius:999px; margin-bottom:8px;">
- ${t('ISO/IEC 18004 真實 QR 核銷 × 時段配額控管 × KDS 鏡頭掃碼 × 會計級交班日結單', 'ISO/IEC 18004 QR Verification × Slot Quota × KDS Scanner × Accounting Z-Report', 'ISO/IEC 18004 QR認証 × 予約枠制御 × KDSスキャン × 会計日次精算', 'ISO/IEC 18004 QR 인증 × 시간대 정원 관리 × KDS 스캔 × 회계 마감 정산')}
-      </div>
-      <p style="font-size:0.86rem; color:var(--text-secondary); max-width:640px; margin:0 auto;">
-        ${t('整合線上掃碼點餐 (<code>/order/</code>)、標準可掃描防偽 QR 電子憑證，以及全螢幕平板 POS + KDS 鏡頭掃碼核銷 + 會計日結後台 (<code>/store/</code>)。', 'Integrated QR Mobile Ordering (<code>/order/</code>), Verified Pickup QR Tickets, and Full-Screen Tablet POS + KDS + Z-Report Operations (<code>/store/</code>).', 'スマホQR注文 (<code>/order/</code>)、偽造防止QRチケット、タブレットPOS＋KDS＋日次精算管理 (<code>/store/</code>) を統合。', '모바일 QR 주문 (<code>/order/</code>), 위조 방지 QR 티켓, 태블릿 POS + KDS + 회계 마감 시스템 (<code>/store/</code>) 통합.')}
-      </p>
+
+  const deterministicItems = [
+    {
+      title: t('LINE Pay V3 真實請款與狀態核實', 'LINE Pay V3 Verified Settlement'),
+      desc: t('金流交易全程走伺服器端嚴格驗簽與確認，不依賴任何模糊推論。', 'Server-side cryptographic confirmation for every online payment.')
+    },
+    {
+      title: t('會計級交班日結 Z-Report', 'Accounting-Grade Shift Z-Report'),
+      desc: t('現金、電子支付、零用金與溢短差逐筆核對鎖帳，分毫不差。', 'Exact cash drawer, e-payment, petty cash, and variance reconciliation.')
+    },
+    {
+      title: t('ESC/POS 繁中點陣直印', 'ESC/POS Traditional Chinese Direct Print'),
+      desc: t('免驅動透過 WebUSB / Serial 驅動 80mm 熱感機，出單零亂碼。', 'Driver-free WebUSB/Serial 80mm thermal ticket & kitchen printing.')
+    },
+    {
+      title: t('離線 A001 防撞號保底接單', 'Offline A001 Collision-Free Fail-Safe'),
+      desc: t('校園網路瞬斷仍可照常結帳出單，復網後自動原號同步對帳。', 'Counter POS keeps taking orders & printing offline, auto-syncing upon reconnect.')
+    }
+  ];
+
+  const aiEngineItems = [
+    {
+      num: '01',
+      title: t('動態候餐預測', 'Dynamic Wait-Time Forecasting'),
+      desc: t('單品複雜度加權 × 近 15 單實測耗時自我校正，讓預估時間透明可驗證。', 'Dish complexity weighting calibrated by the latest 15 real kitchen cook times.')
+    },
+    {
+      num: '02',
+      title: t('智慧備料預測', 'Smart Prep Forecasting'),
+      desc: t('結合外雙溪天氣 × 東吳行事曆 × 近 4 週同星期銷量，搭配 0-Token 快取。', 'Waishuanghsi weather × SCU calendar × 4-week weekday sales with 0-token cache.')
+    },
+    {
+      num: '03',
+      title: t('視覺菜單建檔', 'Multimodal Menu Digitization'),
+      desc: t('拍紙本菜單自動辨識分類、價格與規格，秒速結構化匯入後台。', 'Snap a photo of a paper menu to auto-extract structured dishes, prices & options.')
+    },
+    {
+      num: '04',
+      title: t('多語菜單翻譯', 'Multilingual Menu Translation'),
+      desc: t('雜湊比對 0-Token 快取，一鍵同步 7 國多語（英／日／韓／法／馬／越／印）。', 'Hash-diff 0-token caching syncing dishes & modifiers into 7 foreign languages.')
+    },
+    {
+      num: '05',
+      title: t('情境式購物車加點', 'Contextual Cart Upsell'),
+      desc: t('依購物車主餐缺口與即時天氣精準推薦飲品或小菜，絕不硬湊干擾。', 'Recommends drinks or sides aligned to live weather and actual cart gaps.')
+    }
+  ];
+
+  const proofHtml = (Array.isArray(PORTAL_PROOF_METRICS) ? PORTAL_PROOF_METRICS : []).map((m, idx) => `
+    <div class="portal-proof-card">
+      <div class="portal-proof-kicker">0${idx + 1} · ${escapeHtml(t(m.kickerZh, m.kickerEn))}</div>
+      <div class="portal-proof-title">${escapeHtml(t(m.titleZh, m.titleEn))}</div>
+      <p class="portal-proof-desc">${escapeHtml(t(m.descZh, m.descEn))}</p>
     </div>
+  `).join('');
 
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:20px;">
-      <a href="${escapeHtml(orderUrl)}" style="text-decoration:none; color:inherit;">
-        <div class="portal-card" style="border:2px solid var(--brand); background:linear-gradient(180deg, #FFFFFF 0%, #FFF9F6 100%);">
-          <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <span style="font-size:1.8rem; color:var(--brand);">${typeof mfIcon === 'function' ? mfIcon('phone', 'mf-icon-xl') : ''}</span>
-              <span class="wait-pill wait-free">${t('學生掃碼點餐入口', 'Student Ordering Portal', '学生QR注文入口', '학생 QR 주문 입구')}</span>
-            </div>
-            <h2 style="font-size:1.18rem; font-weight:900; margin-bottom:4px;">${t('學生掃碼點餐端', 'Student Mobile Ordering', '学生モバイル注文', '학생 모바일 주문')}</h2>
-            <code style="display:block; font-size:0.76rem; color:var(--brand-dark); background:var(--brand-light); padding:5px 8px; border-radius:6px; margin-bottom:10px;">
-              /scu.meal/order/
-            </code>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
-              ${t('支援 15 分鐘時段配額預訂、動態產能候餐預估、多輪智慧選餐顧問與標準 ISO QR Code 防偽電子取餐單。', '15-min slot pre-orders, real-time wait estimates, AI meal advisor, and ISO QR verified pickup tickets.', '15分単位の予約枠、リアルタイム待ち時間予測、AIメニュー案内、ISO QR電子チケットに対応。', '15분 단위 예약 정원, 실시간 대기 시간 예측, AI 메뉴 추천, ISO QR 픽업 티켓 지원.')}
-            </p>
-          </div>
-          <div class="btn-tip-action" style="text-align:center; width:100%;">${t('進入學生掃碼點餐 ➔', 'Start Student Ordering ➔', '学生注文ページへ ➔', '학생 주문 시작 ➔')}</div>
+  box.innerHTML = `
+    <div class="portal-saas-shell">
+      <!-- 1. Hero 區塊 -->
+      <section class="portal-hero-section">
+        <div class="portal-hero-brand-row">
+          <img src="./logo-icon.jpg" alt="MealFlow Icon" class="portal-hero-logo-icon">
+          <img src="./logo-text.png" alt="MealFlow" class="portal-hero-logo-text">
         </div>
-      </a>
+        <div class="portal-hero-pill">
+          <span class="portal-hero-pill-dot" aria-hidden="true"></span>
+          <span>${escapeHtml(t('學餐 AI 流量管制塔 · 東吳大學實戰上線中', 'Campus Dining AI Traffic Control · Live at Soochow University'))}</span>
+        </div>
+        <h1 class="portal-hero-title">
+          ${escapeHtml(t('傳統點餐只負責收單，MealFlow 用 AI 幫學餐做流量管制。', 'Legacy ordering only takes tickets. MealFlow uses AI to orchestrate dining flow.'))}
+        </h1>
+        <p class="portal-hero-subtitle">
+          ${escapeHtml(t('把尖峰排隊與備料焦慮交給演算法，把確定性留給收銀、金流與熱感出單。', 'Leave rush-hour queues and prep guesswork to algorithms—keep determinism for POS, payments, and thermal printing.'))}
+        </p>
+        <div class="portal-hero-cta-row">
+          <a href="${escapeHtml(orderUrl)}" class="portal-cta-primary">
+            ${ic('phone')} <span>${escapeHtml(t('立即體驗學生點餐', 'Try Student Ordering'))}</span>
+          </a>
+          <a href="${escapeHtml(storeUrl)}" class="portal-cta-secondary">
+            ${ic('monitor')} <span>${escapeHtml(t('進入店家 POS 系統', 'Open Merchant POS'))}</span>
+          </a>
+        </div>
+      </section>
 
-      <a href="${escapeHtml(storeUrl)}" style="text-decoration:none; color:inherit;">
-        <div class="portal-card" style="border:2px solid #0F172A; background:#FFFFFF;">
-          <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <span style="font-size:1.8rem; color:#0F172A;">${typeof mfIcon === 'function' ? mfIcon('monitor', 'mf-icon-xl') : ''}</span>
-              <span class="wait-pill" style="background:#E2E8F0; color:#0F172A;">${t('商用全螢幕平板收銀', 'Commercial Tablet POS', '業務用タブレットPOS', '상업용 태블릿 POS')}</span>
-            </div>
-            <h2 style="font-size:1.18rem; font-weight:900; margin-bottom:4px;">${t('店家全螢幕收銀・KDS 鏡頭核銷・會計日結', 'Merchant POS・KDS Scanner・Z-Report', '店舗POS・KDSスキャン・日次精算', '매장 POS・KDS 스캔・마감 정산')}</h2>
-            <code style="display:block; font-size:0.76rem; color:#0F172A; background:#F1F5F9; padding:5px 8px; border-radius:6px; margin-bottom:10px;">
-              /scu.meal/store/
-            </code>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
-              ${t('具備雲端 HMAC Session 保護、一鍵快結收銀、KDS 鏡頭掃碼核銷、未收款防呆攔截與完整錢箱交班日結單。', 'Cloud HMAC session protection, 1-tap fast checkout, KDS QR verification, unpaid guards & accounting Z-report.', 'クラウドHMAC認証、1タップ高速会計、KDS QR検収、未収防止ガード、完全な日次精算機能を搭載。', '클라우드 HMAC 세션 보안, 원탭 고속 결제, KDS QR 인증, 미수금 방지 및 회계 마감 정산 지원.')}
-            </p>
-          </div>
-          <div class="btn-tip-action" style="text-align:center; width:100%; background:#0F172A; box-shadow:none;">${t('進入店家營運中心 ➔', 'Open Merchant POS ➔', '店舗管理センターへ ➔', '매장 운영 센터 열기 ➔')}</div>
+      <!-- 2. 「確定性核心 × 克制型 AI」架構分工區 -->
+      <section class="portal-section-block">
+        <div class="portal-section-head">
+          <span class="portal-section-eyebrow">${escapeHtml(t('ARCHITECTURE · 邊界清晰的混合架構', 'ARCHITECTURE · CLEAR BOUNDARIES'))}</span>
+          <h2 class="portal-section-title">${escapeHtml(t('確定性核心 × 克制型 AI', 'Deterministic Core × Restrained AI'))}</h2>
+          <p class="portal-section-sub">${escapeHtml(t('收銀與帳務零幻覺，AI 只介入真正能消除排隊、降損與破除語言障礙的高價值環節。', 'Zero hallucination in accounting and checkout; AI focuses exclusively on wait times, prep waste, and language barriers.'))}</p>
         </div>
-      </a>
+        <div class="portal-arch-grid">
+          <div class="portal-arch-card deterministic">
+            <div class="portal-arch-head">
+              <span class="portal-arch-badge dark">${escapeHtml(t('確定性引擎', 'DETERMINISTIC'))}</span>
+              <h3>${escapeHtml(t('100% 確定性零幻覺（絕不讓 AI 猜）', '100% Deterministic Zero-Hallucination Core'))}</h3>
+            </div>
+            <ul class="portal-arch-list">
+              ${deterministicItems.map(item => `
+                <li>
+                  <span class="portal-arch-check" aria-hidden="true">${ic('check')}</span>
+                  <div>
+                    <strong>${escapeHtml(item.title)}</strong>
+                    <p>${escapeHtml(item.desc)}</p>
+                  </div>
+                </li>
+              `).join('')}
+            </ul>
+          </div>
 
-      <a href="${escapeHtml(getBaseRootUrl() + 'board/?store=' + encodeURIComponent(state.merchantStoreId || 'S01'))}" style="text-decoration:none; color:inherit;">
-        <div class="portal-card" style="border:2px solid #059669; background:linear-gradient(180deg, #ECFDF5 0%, #FFFFFF 100%);">
-          <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <span style="font-size:1.8rem; color:#059669;">${typeof mfIcon === 'function' ? mfIcon('tv', 'mf-icon-xl') : ''}</span>
-              <span class="wait-pill" style="background:#DCFCE7; color:#047857;">${t('免登入大螢幕叫號', 'Zero-Login TV Call Board', 'ログイン不要テレビ画面', '로그인 불필요 TV 전광판')}</span>
+          <div class="portal-arch-card ai-engine">
+            <div class="portal-arch-head">
+              <span class="portal-arch-badge brand">${escapeHtml(t('克制型 AI', 'RESTRAINED AI'))}</span>
+              <h3>${escapeHtml(t('5 大 AI 引擎（專攻傳統 POS 做不到的事）', '5 AI Engines Built Beyond Traditional POS'))}</h3>
             </div>
-            <h2 style="font-size:1.18rem; font-weight:900; margin-bottom:4px;">${t('電視即時取餐叫號大看板', 'Live TV Pickup Call Board', 'テレビ即時呼出ディスプレイ', '실시간 TV 픽업 호출 전광판')}</h2>
-            <code style="display:block; font-size:0.76rem; color:#047857; background:#D1FAE5; padding:5px 8px; border-radius:6px; margin-bottom:10px;">
-              /scu.meal/board/?store=S01
-            </code>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
-              ${t('專為大尺寸電視與投屏設計，特大號製作中／請取餐雙欄、新叫號語音叮咚提醒、免登入自動防休眠。', 'Designed for TV screens & casting. Giant Preparing / Now Serving split screen with voice chimes & WakeLock.', '大画面テレビ・キャスト専用設計。調理中／呼出中の2画面表示・音声案内・スリープ防止機能付き。', '대형 TV 및 미러링 전용. 조리 중/호출 중 2분할 화면, 음성 안내, 절전 방지 지원.')}
-            </p>
+            <ol class="portal-ai-list">
+              ${aiEngineItems.map(item => `
+                <li>
+                  <span class="portal-ai-num">${item.num}</span>
+                  <div>
+                    <strong>${escapeHtml(item.title)}</strong>
+                    <p>${escapeHtml(item.desc)}</p>
+                  </div>
+                </li>
+              `).join('')}
+            </ol>
           </div>
-          <div class="btn-tip-action" style="text-align:center; width:100%; background:#059669; box-shadow:none;">${t('開啟電視投屏大看板 ➔', 'Open TV Call Board ➔', 'テレビ看板を開く ➔', 'TV 호출 전광판 열기 ➔')}</div>
         </div>
-      </a>
+      </section>
+
+      <!-- 3. 實戰驗證看板 -->
+      <section class="portal-section-block">
+        <div class="portal-section-head">
+          <span class="portal-section-eyebrow">${escapeHtml(t('FIELD PROOF · 現場實戰驗證', 'FIELD PROOF · PRODUCTION VERIFIED'))}</span>
+          <h2 class="portal-section-title">${escapeHtml(t('不是概念簡報，是每天中午真實運轉的系統', 'Not a Slide Deck—Running Live Every Lunch Rush'))}</h2>
+        </div>
+        <div class="portal-proof-grid">
+          ${proofHtml}
+        </div>
+      </section>
+
+      <!-- 4. 三端系統入口卡片 -->
+      <section class="portal-section-block">
+        <div class="portal-section-head">
+          <span class="portal-section-eyebrow">${escapeHtml(t('SYSTEM PORTALS · 三端即時體驗', 'SYSTEM PORTALS · THREE TERMINALS'))}</span>
+          <h2 class="portal-section-title">${escapeHtml(t('選擇體驗端點', 'Choose Your Terminal'))}</h2>
+        </div>
+        <div class="portal-terminals-grid">
+          <a href="${escapeHtml(orderUrl)}" class="portal-terminal-link">
+            <div class="portal-terminal-card accent-brand">
+              <div class="portal-terminal-top">
+                <span class="portal-terminal-icon brand">${ic('phone', 'mf-icon-lg')}</span>
+                <span class="portal-terminal-path">/order/</span>
+              </div>
+              <h3>${escapeHtml(t('學生掃碼點餐端', 'Student Mobile Ordering'))}</h3>
+              <p>${escapeHtml(t('課間免排隊線上下單與時段預訂，支援 8 國多語菜單、AI 選餐助手與防偽電子取餐憑證。', 'Skip campus lines with instant or scheduled pre-orders, 8-language menus, AI concierge, and verified QR pickup tickets.'))}</p>
+              <div class="portal-terminal-cta brand">${escapeHtml(t('進入學生點餐 →', 'Open Ordering →'))}</div>
+            </div>
+          </a>
+
+          <a href="${escapeHtml(storeUrl)}" class="portal-terminal-link">
+            <div class="portal-terminal-card accent-dark">
+              <div class="portal-terminal-top">
+                <span class="portal-terminal-icon dark">${ic('monitor', 'mf-icon-lg')}</span>
+                <span class="portal-terminal-path">/store/</span>
+              </div>
+              <h3>${escapeHtml(t('店家 POS 與 KDS 控單中心', 'Merchant POS & KDS Hub'))}</h3>
+              <p>${escapeHtml(t('整合櫃檯極速收銀、廚房分站備料、鏡頭掃碼核銷、AI 明日備料預測與交班日結管理。', 'Fast counter checkout, kitchen batch prep, QR pickup scanner, AI tomorrow prep forecast, and shift Z-reports.'))}</p>
+              <div class="portal-terminal-cta dark">${escapeHtml(t('進入店家後台 →', 'Open Merchant POS →'))}</div>
+            </div>
+          </a>
+
+          <a href="${escapeHtml(boardUrl)}" class="portal-terminal-link">
+            <div class="portal-terminal-card accent-green">
+              <div class="portal-terminal-top">
+                <span class="portal-terminal-icon green">${ic('tv', 'mf-icon-lg')}</span>
+                <span class="portal-terminal-path">/board/</span>
+              </div>
+              <h3>${escapeHtml(t('免登入電視取餐叫號看板', 'Zero-Login TV Pickup Board'))}</h3>
+              <p>${escapeHtml(t('開瀏覽器即投屏，清楚分欄顯示製作中與請取餐號碼，搭配叫號語音叮咚與螢幕防休眠。', 'Instant browser TV casting with Preparing / Ready columns, voice call chimes, and screen WakeLock.'))}</p>
+              <div class="portal-terminal-cta green">${escapeHtml(t('開啟電視叫號看板 →', 'Open TV Call Board →'))}</div>
+            </div>
+          </a>
+        </div>
+      </section>
     </div>
   `;
   if (state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(box);
@@ -6873,10 +7039,61 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
             ${icBanner('sparkles')} <span>${t('AI 選餐助手', 'AI Concierge', 'AIメニュー提案', 'AI 메뉴 추천')}</span>
           </button>
         </div>
-        <span class="wait-pill ${isStorePausedBanner ? 'wait-paused' : (liveStoreBiz.canOrderNow === false ? 'wait-closed' : store.loadState === 'FULL' ? 'wait-full' : store.loadState === 'MODERATE' ? 'wait-mod' : 'wait-free')}">
-          ${isStorePausedBanner ? escapeHtml(liveStoreBiz.shortPillText || t('暫停營業', 'Paused', '営業休止', '영업 중지')) : (liveStoreBiz.canOrderNow === false ? escapeHtml(liveStoreBiz.shortPillText || t('今日已打烊 (可預訂)', 'Closed (Pre-order)', '営業終了 (予約可)', '영업 종료 (예약 가능)')) : t(`約 ${store.avgPrepMinutes} 分取餐`, `Est. ${store.avgPrepMinutes}m`, `約${store.avgPrepMinutes}分`, `약 ${store.avgPrepMinutes}분`))}
-        </span>
+        <div class="wait-pill-group">
+          <span class="wait-pill ${isStorePausedBanner ? 'wait-paused' : (liveStoreBiz.canOrderNow === false ? 'wait-closed' : store.loadState === 'FULL' ? 'wait-full' : store.loadState === 'MODERATE' ? 'wait-mod' : 'wait-free')}">
+            ${isStorePausedBanner ? escapeHtml(liveStoreBiz.shortPillText || t('暫停營業', 'Paused', '営業休止', '영업 중지')) : (liveStoreBiz.canOrderNow === false ? escapeHtml(liveStoreBiz.shortPillText || t('今日已打烊 (可預訂)', 'Closed (Pre-order)', '営業終了 (予約可)', '영업 종료 (예약 가능)')) : t(`約 ${store.avgPrepMinutes} 分取餐`, `Est. ${store.avgPrepMinutes}m`, `約${store.avgPrepMinutes}分`, `약 ${store.avgPrepMinutes}분`))}
+          </span>
+          ${(!isStorePausedBanner && liveStoreBiz.canOrderNow !== false) ? `
+            <button type="button" class="prep-explain-trigger ${state.prepExplainOpenStoreId === store.id ? 'open' : ''}" aria-expanded="${state.prepExplainOpenStoreId === store.id ? 'true' : 'false'}" onclick="togglePrepExplainPanel(${escapeJsAttr(store.id)})">
+              <span aria-hidden="true">ⓘ</span>
+              <span>${t('AI 預估依據', 'AI Basis', 'AI予測根拠', 'AI 예측 근거')}</span>
+            </button>
+          ` : ''}
+        </div>
       </div>
+      ${(!isStorePausedBanner && liveStoreBiz.canOrderNow !== false) ? (function () {
+        const pm = store.prepExplainMeta || {
+          basePrepMinutes: store.basePrepMinutes || 4,
+          activeWorkload: store.activeWorkload || 0,
+          maxCapacityPer15Min: store.maxCapacityPer15Min || 20,
+          loadPercentage: store.loadPercentage || 0,
+          sampleCount: 0,
+          actualCalibratedPrepMin: null,
+          theoreticalPrep: store.avgPrepMinutes || 4
+        };
+        const isOpenExp = state.prepExplainOpenStoreId === store.id;
+        const calibrationText = pm.sampleCount >= 2 && pm.actualCalibratedPrepMin !== null
+          ? t(
+              `已結合今日近 ${pm.sampleCount} 筆真實出餐耗時（均時 ${pm.actualCalibratedPrepMin} 分）動態校正`,
+              `Calibrated with today's ${pm.sampleCount} actual cook times (avg ${pm.actualCalibratedPrepMin}m)`
+            )
+          : t(
+              '依即時爐上單品複雜度與消化速率即時推算',
+              'Estimated live from active dish complexity and kitchen throughput'
+            );
+        return `
+          <div id="prepExplainPanel-${escapeHtml(store.id)}" class="prep-explain-card" style="display:${isOpenExp ? 'block' : 'none'};">
+            <div class="prep-explain-head">
+              <span>${icBanner('sparkles')} ${t('動態候餐時間・可解釋 AI 依據', 'Explainable AI Wait-Time Breakdown')}</span>
+              <span class="prep-explain-result">${t(`目前預估約 ${store.avgPrepMinutes} 分`, `Est. ~${store.avgPrepMinutes}m`)}</span>
+            </div>
+            <div class="prep-explain-rows">
+              <div class="prep-explain-row">
+                <span class="prep-explain-label">${t('即時廚房負荷', 'Live Kitchen Load')}</span>
+                <span class="prep-explain-val">${escapeHtml(String(pm.activeWorkload))} / ${escapeHtml(String(pm.maxCapacityPer15Min))} ${t('單位', 'units')} (${t('負載', 'Load')} ${escapeHtml(String(pm.loadPercentage))}%)</span>
+              </div>
+              <div class="prep-explain-row">
+                <span class="prep-explain-label">${t('計算模型', 'Queue Formula')}</span>
+                <span class="prep-explain-val">${t(`基礎備餐 ${pm.basePrepMinutes} 分 ＋ 佇列擁擠權重估算 ${pm.theoreticalPrep} 分`, `Base ${pm.basePrepMinutes}m + queue-weighted est. ${pm.theoreticalPrep}m`)}</span>
+              </div>
+              <div class="prep-explain-row">
+                <span class="prep-explain-label">${t('實測自我校正', 'Self-Calibration')}</span>
+                <span class="prep-explain-val">${escapeHtml(calibrationText)}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })() : ''}
       ${memberReorderBarHtml}
       <div style="display:flex; align-items:center; gap:12px;">
         <div class="store-avatar-lg" style="font-size:2rem; background:linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%); border:1.5px solid #FED7AA; width:54px; height:54px; border-radius:14px; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
@@ -6936,6 +7153,25 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
     requestAnimationFrame(syncStickyHeaderOffset);
   }
   if (state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(box);
+}
+
+function togglePrepExplainPanel(storeId) {
+  const sid = String(storeId || '').trim();
+  if (!sid) return;
+  const nextOpen = state.prepExplainOpenStoreId === sid ? '' : sid;
+  state.prepExplainOpenStoreId = nextOpen;
+  const panel = document.getElementById(`prepExplainPanel-${sid}`);
+  if (panel) {
+    panel.style.display = nextOpen ? 'block' : 'none';
+  }
+  const btn = document.querySelector('#inStoreOrderingBlock .prep-explain-trigger');
+  if (btn) {
+    btn.classList.toggle('open', Boolean(nextOpen));
+    btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(syncStickyHeaderOffset);
+  }
 }
 
 // ==================== 3. 購物車自動合併與規格選擇器 ====================

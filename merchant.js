@@ -3520,6 +3520,86 @@ async function handlePosTileClick(menuId, fullIdx, evt) {
   handleMenuItemClick(menuId, true);
 }
 
+// ==================== 斷網韌性狀態統計與可視化橫幅 ====================
+function getMerchantOfflineResilienceStatus() {
+  const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+  const pendingOrdersCount = Array.isArray(state.orders)
+    ? state.orders.filter(o => o && o.isOfflinePending && !o.isSeedSample && !String(o.orderId || '').startsWith('ORD-DEMO-')).length
+    : 0;
+  const pendingMutationsCount = Array.isArray(state.pendingOrderMutationsQueue)
+    ? state.pendingOrderMutationsQueue.length
+    : 0;
+  return { isOffline, pendingOrdersCount, pendingMutationsCount };
+}
+
+function renderMerchantOfflineResilienceBannerHtml() {
+  const { isOffline, pendingOrdersCount, pendingMutationsCount } = getMerchantOfflineResilienceStatus();
+  if (!isOffline && pendingOrdersCount === 0 && pendingMutationsCount === 0) return '';
+  const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
+
+  if (isOffline) {
+    return `
+      <div class="offline-resilience-banner is-offline" role="status" aria-live="polite">
+        <div class="offline-resilience-body">
+          <span class="offline-resilience-icon" aria-hidden="true">${ic('alert') || ic('bell')}</span>
+          <span>${escapeHtml(t(
+            `離線保底接單模式運作中：櫃檯仍可正常點餐與熱感機出單（採離線防撞號區間），本機已安全暫存 ${pendingOrdersCount} 筆訂單、${pendingMutationsCount} 筆狀態變更，連上熱點後將自動原號同步。`,
+            `Offline fail-safe active: Counter POS & thermal printing remain operational (collision-free range). ${pendingOrdersCount} pending orders & ${pendingMutationsCount} status updates safely queued for auto-sync.`
+          ))}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const isSyncingNow = Boolean(state.isRetryingOfflineSync);
+  return `
+    <div class="offline-resilience-banner is-pending-sync" role="status" aria-live="polite">
+      <div class="offline-resilience-body">
+        <span class="offline-resilience-icon" aria-hidden="true">${ic('refresh')}</span>
+        <span>${escapeHtml(t(
+          `網路已恢復！尚有 ${pendingOrdersCount} 筆離線訂單、${pendingMutationsCount} 筆狀態待補送雲端`,
+          `Back online! ${pendingOrdersCount} offline orders & ${pendingMutationsCount} status updates waiting to sync`
+        ))}</span>
+      </div>
+      <button type="button" class="offline-sync-now-btn" ${isSyncingNow ? 'disabled' : ''} onclick="retryMerchantOfflineSyncNow()">
+        ${isSyncingNow ? escapeHtml(t('補送同步中...', 'Syncing...')) : escapeHtml(t('立即補送同步', 'Sync Now'))}
+      </button>
+    </div>
+  `;
+}
+
+async function retryMerchantOfflineSyncNow() {
+  if (state.isRetryingOfflineSync) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    showToast(t('目前仍處於斷網狀態，請先連上網路或手機熱點', 'Still offline. Please reconnect first.'));
+    return;
+  }
+  state.isRetryingOfflineSync = true;
+  if (typeof renderMerchantView === 'function') renderMerchantView();
+  try {
+    if (typeof flushPendingMerchantOfflineOrders === 'function') {
+      await flushPendingMerchantOfflineOrders();
+    }
+    if (typeof syncCloud === 'function') {
+      await syncCloud(true);
+    }
+    const after = getMerchantOfflineResilienceStatus();
+    if (!after.isOffline && after.pendingOrdersCount === 0 && after.pendingMutationsCount === 0) {
+      showToast(t('離線暫存資料已全數補送雲端並完成原號對帳！', 'All offline queued data synced and reconciled with cloud!'));
+    } else {
+      showToast(t(
+        `已嘗試補送，尚餘 ${after.pendingOrdersCount} 筆訂單、${after.pendingMutationsCount} 筆狀態待同步`,
+        `Sync attempted: ${after.pendingOrdersCount} orders & ${after.pendingMutationsCount} updates remaining`
+      ));
+    }
+  } catch (e) {
+    showToast(t('補送同步暫時失敗，請確認網路連線後再試', 'Offline sync failed. Please check connection and retry.'));
+  } finally {
+    state.isRetryingOfflineSync = false;
+    if (typeof renderMerchantView === 'function') renderMerchantView();
+  }
+}
+
 function renderPosCashierPanel(store) {
   const panel = document.getElementById('storePanel-pos');
   if (!panel) return;
@@ -3608,9 +3688,12 @@ function renderPosCashierPanel(store) {
     </div>
   ` : '';
 
+  const offlineResilienceBannerHtml = !state.xp2Mode ? renderMerchantOfflineResilienceBannerHtml() : '';
+
   panel.innerHTML = `
     <div class="pos-modern-workspace">
       <div class="pos-menu-card">
+        ${offlineResilienceBannerHtml}
         ${changeBannerHtml}
         ${lockedShiftInfo ? `
           <div style="background:#FEF2F2; border:1.5px solid #EF4444; color:#991B1B; padding:8px 12px; border-radius:10px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.78rem; font-weight:900;">
@@ -6732,8 +6815,11 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
         </div>
   `;
 
+  const kdsOfflineBannerHtml = renderMerchantOfflineResilienceBannerHtml();
+
   panel.innerHTML = `
     <div class="kds-panel-wrap">
+      ${kdsOfflineBannerHtml}
       ${unackCountForStore > 0 ? `
         <div style="background:linear-gradient(90deg, #DC2626 0%, #EA580C 100%); color:#FFFFFF; padding:12px 16px; border-radius:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; box-shadow:0 6px 18px rgba(220,38,38,0.28); animation:pulse 1.5s infinite;">
           <div style="display:flex; align-items:center; gap:10px; font-weight:900; font-size:0.95rem;">
@@ -8527,6 +8613,12 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
               <button type="button" class="btn-outline ai-prep-refresh-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, true)">
                 ${ic('refresh')} <span>${fcLoading ? t('預測中...', 'Forecasting...') : t('重新預測', 'Refresh Forecast')}</span>
               </button>
+            </div>
+            <div class="ai-prep-mech-bar">
+              ${escapeHtml(t(
+                '結合近 4 週同星期銷量 × 外雙溪氣象 × 東吳行事曆；命中快取時消耗 0 Token，異常時自動降級確定性規則引擎不中斷',
+                'Combines 4-week same-weekday sales × Waishuanghsi weather × SCU calendar; 0-Token on cache hit with deterministic rule-engine fallback'
+              ))}
             </div>
 
             ${fcLoading && !fc ? `
