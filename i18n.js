@@ -1,5 +1,5 @@
 // =========================================================================
-// MealFlow v26.22 — 結構化 8 語系精準翻譯核心引擎
+// MealFlow v26.23 — 結構化 8 語系精準翻譯核心引擎
 // (zh-TW / en / ja / ko / fr / ms / vi / id)
 // 保留 t(zh, en, ja, ko) 向下相容，並以 EXTRA_UI_LOCALES 與動態樣式支援 fr/ms/vi/id！
 // =========================================================================
@@ -198,6 +198,10 @@ const EXTRA_UI_LOCALES = {
     '輸入單品備註（如：不要蔥、醬分開）': 'Note (ex. sans ciboule)',
     '不需贈品': 'Ignoré',
     'AI 推薦加點': 'Ajouts recommandés',
+    '搭配一份人氣點心／小菜': 'Ajouter un encas ou accompagnement populaire',
+    '加購一杯人氣飲品': 'Ajouter une boisson populaire',
+    '加點一碗暖胃熱湯': 'Ajouter une soupe chaude',
+    '搭配一份人氣主餐': 'Ajouter un plat principal populaire',
     '需要免洗餐具': 'Couverts jetables',
     '一次性免洗餐具': 'Couverts jetables',
     '免費': 'Gratuit',
@@ -536,6 +540,10 @@ const EXTRA_UI_LOCALES = {
     '輸入單品備註（如：不要蔥、醬分開）': 'Nota (cth. tanpa daun bawang)',
     '不需贈品': 'Langkau',
     'AI 推薦加點': 'Cadangan Tambahan',
+    '搭配一份人氣點心／小菜': 'Tambah snek atau hidangan sampingan popular',
+    '加購一杯人氣飲品': 'Tambah minuman popular',
+    '加點一碗暖胃熱湯': 'Tambah sup panas',
+    '搭配一份人氣主餐': 'Tambah hidangan utama popular',
     '需要免洗餐具': 'Sudu & Garfu Pakai Buang',
     '一次性免洗餐具': 'Sudu & Garfu Pakai Buang',
     '免費': 'Percuma',
@@ -874,6 +882,10 @@ const EXTRA_UI_LOCALES = {
     '輸入單品備註（如：不要蔥、醬分開）': 'Ghi chú (VD: không hành)',
     '不需贈品': 'Bỏ qua',
     'AI 推薦加點': 'Gợi ý gọi thêm',
+    '搭配一份人氣點心／小菜': 'Thêm món ăn vặt hoặc món kèm bán chạy',
+    '加購一杯人氣飲品': 'Thêm một ly đồ uống bán chạy',
+    '加點一碗暖胃熱湯': 'Thêm một bát canh nóng',
+    '搭配一份人氣主餐': 'Thêm một món chính bán chạy',
     '需要免洗餐具': 'Dụng cụ ăn dùng 1 lần',
     '一次性免洗餐具': 'Dụng cụ ăn dùng 1 lần',
     '免費': 'Miễn phí',
@@ -1212,6 +1224,10 @@ const EXTRA_UI_LOCALES = {
     '輸入單品備註（如：不要蔥、醬分開）': 'Catatan (cth. tanpa daun bawang)',
     '不需贈品': 'Lewati',
     'AI 推薦加點': 'Rekomendasi Tambahan',
+    '搭配一份人氣點心／小菜': 'Tambahkan camilan atau lauk favorit',
+    '加購一杯人氣飲品': 'Tambahkan minuman favorit',
+    '加點一碗暖胃熱湯': 'Tambahkan sup hangat',
+    '搭配一份人氣主餐': 'Tambahkan menu utama favorit',
     '需要免洗餐具': 'Alat Makan Sekali Pakai',
     '一次性免洗餐具': 'Alat Makan Sekali Pakai',
     '免費': 'Gratis',
@@ -2733,7 +2749,11 @@ function syncHeaderLanguageControls() {
   try { document.documentElement.lang = lang; } catch (e) {}
 
   const sel = document.getElementById('headerLangSelect');
-  if (sel && sel.value !== lang) sel.value = lang;
+  if (sel) {
+    if (sel.value !== lang) sel.value = lang;
+    const selectedOpt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    if (selectedOpt) sel.setAttribute('title', selectedOpt.text);
+  }
   const legacyBtn = document.getElementById('headerLangToggleBtn');
   if (legacyBtn) {
     const labelMap = { 'zh-TW': '繁中', 'en': 'EN', 'ja': '日本語', 'ko': '한국어', 'fr': 'FR', 'ms': 'BM', 'vi': 'VI', 'id': 'ID' };
@@ -2831,6 +2851,9 @@ function setAppLanguage(nextLang) {
   }
   if (typeof document !== 'undefined' && document.body) {
     translateRenderedSubtree(document.body);
+  }
+  if (typeof syncStickyHeaderOffset === 'function') {
+    requestAnimationFrame(syncStickyHeaderOffset);
   }
   const msgMap = {
     'zh-TW': '已切換為繁體中文介面',

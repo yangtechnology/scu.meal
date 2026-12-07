@@ -2676,17 +2676,35 @@ select.select-input {
 
   .btn-my-orders,
   .btn-line {
-    padding: 4px 8px !important;
-    font-size: 0.72rem !important;
+    padding: 5px 9px !important;
+    font-size: 0.74rem !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  body:not(.merchant-mobile-compact) .header-inner > div:last-child {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    width: 100%;
+    gap: 6px !important;
+    min-width: 0;
   }
 
   .header-lang-wrap {
-    padding: 0 6px 0 7px !important;
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0 5px 0 6px !important;
   }
 
   .header-lang-select {
-    padding: 4px 2px 4px 4px !important;
-    font-size: 0.72rem !important;
+    width: 78px !important;
+    max-width: 84px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 4px 2px 4px 3px !important;
+    font-size: 0.74rem !important;
   }
 
   .campus-btn {
@@ -2817,6 +2835,31 @@ select.select-input {
   font-weight: 800;
   cursor: pointer;
   outline: none;
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  body:not(.merchant-mobile-compact) .header-inner > div:last-child {
+    flex-wrap: nowrap !important;
+    width: 100%;
+    gap: 6px !important;
+  }
+
+  .header-lang-wrap {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0 5px 0 6px !important;
+  }
+
+  .header-lang-select {
+    width: 78px !important;
+    max-width: 84px !important;
+    padding: 4px 2px 4px 3px !important;
+    font-size: 0.74rem !important;
+  }
 }
 
 .student-directory-toolbar {

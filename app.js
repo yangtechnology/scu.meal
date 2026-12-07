@@ -1336,7 +1336,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.22`;
+    script.src = `${base}merchant.js?v=26.23`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -7770,8 +7770,9 @@ async function submitAppendToExistingDineInOrder(targetOrderId) {
   }
 }
 
-function computeCartAiUpsellItems(store, cartItems) {
-  if (!store || !Array.isArray(store.menus) || store.menus.length === 0) return [];
+function computeCartAiUpsellPlan(store, cartItems) {
+  const emptyPlan = { mode: 'NONE', title: '', items: [] };
+  if (!store || !Array.isArray(store.menus) || store.menus.length === 0) return emptyPlan;
   const cartList = Array.isArray(cartItems) ? cartItems : [];
   const inCartIds = new Set(cartList.map(i => String(i && i.id || '')));
   const inCartNames = new Set(cartList.map(i => String((i && (i.baseName || i.name)) || '').split(' [')[0].trim()));
@@ -7779,7 +7780,7 @@ function computeCartAiUpsellItems(store, cartItems) {
   const candidates = store.menus.filter(m =>
     m && !m.soldOut && !inCartIds.has(String(m.id)) && !inCartNames.has(String(m.name || '').trim())
   );
-  if (candidates.length === 0) return [];
+  if (candidates.length === 0) return emptyPlan;
 
   // 優先以 m.category 判斷角色，避免「香香炸雞飯捲」被誤判為炸物小菜，並排除「湯圓」避免炸湯圓被誤判成湯品
   const MAIN_CAT_RE = /(飯捲|捲類|蔥抓餅|抓餅|蛋餅|便當|飯類|飯食|丼飯|蓋飯|咖哩|麵類|麵食|主餐|主食|套餐|鍋燒|水餃|鐵板|漢堡|吐司|三明治|義大利麵|燉飯|拉麵|烏龍|炒飯|燴飯|Main|Rice|Noodle|Bento|Kimbap|Roll|Combo|Meal)/i;
@@ -7827,41 +7828,39 @@ function computeCartAiUpsellItems(store, cartItems) {
   });
   const hasDrinkOrSoup = hasDrink || hasSoup;
 
-  const recCats = (state.campusInsights && Array.isArray(state.campusInsights.recommendedCategories))
-    ? state.campusInsights.recommendedCategories
-    : [];
-  const upsellHint = String((state.campusInsights && state.campusInsights.cartUpsellHint) || '').trim();
-  const wantDrinkFirst = /(飲品|飲料|冰涼|解渴|冷飲|茶飲)/i.test(upsellHint);
-  const wantSoupFirst = /(熱湯|湯品|暖胃|暖身)/i.test(upsellHint);
+  const ciObj = (state.campusInsights && typeof state.campusInsights === 'object') ? state.campusInsights : null;
+  const recCats = (ciObj && Array.isArray(ciObj.recommendedCategories)) ? ciObj.recommendedCategories : [];
+  const rawUpsellHint = String((ciObj && ciObj.cartUpsellHint) || '').trim();
+  const curLang = (typeof getCurrentAppLang === 'function' ? getCurrentAppLang() : (state.lang || 'zh-TW'));
+  const ciLangPack = (ciObj && curLang !== 'zh-TW' && ciObj.i18n && ciObj.i18n[curLang]) ? ciObj.i18n[curLang] : null;
+  const localizedUpsellHint = (ciLangPack && ciLangPack.cartUpsellHint) || rawUpsellHint;
+
+  const wantDrinkFirst = /(飲品|飲料|冰涼|解渴|冷飲|茶飲)/i.test(rawUpsellHint);
+  const wantSoupFirst = /(熱湯|湯品|暖胃|暖身)/i.test(rawUpsellHint);
   const popularIds = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
+
+  const trFn = typeof t === 'function' ? t : ((zh) => zh);
+  const sideTitle = trFn('搭配一份人氣點心／小菜', 'Pair with a popular snack or side', '人気のサイド・軽食をプラス', '인기 간식・사이드를 함께 추가해보세요');
+  const drinkTitle = trFn('加購一杯人氣飲品', 'Add a popular drink', '人気のドリンクをプラス', '인기 음료를 함께 추가해보세요');
+  const soupTitle = trFn('加點一碗暖胃熱湯', 'Add a warm soup', '温かいスープをプラス', '따뜻한 국을 함께 추가해보세요');
+  const mainTitle = trFn('搭配一份人氣主餐', 'Add a popular main dish', '人気のメイン料理をプラス', '인기 메인 메뉴를 추가해보세요');
 
   const matchesRecCat = (m, role) => {
     const cat = String(m.category || '').trim();
     const name = String(m.name || '').trim();
     return recCats.some(kw => {
       if (!kw) return false;
-      // 防止「湯」關鍵字誤匹配「炸湯圓」
       if (kw.includes('湯') && role !== 'SOUP') return false;
-      // 防止「炸」關鍵字誤匹配主餐（如香香炸雞飯捲）
       if (kw.includes('炸') && role === 'MAIN') return false;
       return cat.includes(kw) || name.includes(kw);
     });
-  };
-
-  const picked = [];
-  const pickedIds = new Set();
-  const tryPush = (m, limit = 3) => {
-    if (!m || picked.length >= limit || pickedIds.has(String(m.id))) return false;
-    pickedIds.add(String(m.id));
-    picked.push(m);
-    return true;
   };
 
   // 當購物車內已有主餐時，不應再推薦其他主餐
   const eligibleCandidates = hasMain
     ? candidates.filter(m => classifyUpsellRole(m) !== 'MAIN')
     : candidates;
-  if (eligibleCandidates.length === 0) return [];
+  if (eligibleCandidates.length === 0) return emptyPlan;
 
   const scored = eligibleCandidates.map(m => {
     const role = classifyUpsellRole(m);
@@ -7885,45 +7884,99 @@ function computeCartAiUpsellItems(store, cartItems) {
   const sidePool = scored.filter(x => x.role === 'SIDE');
   const mainPool = scored.filter(x => x.role === 'MAIN');
 
-  // 1. 依標題文案優先對齊推薦順序
-  if (wantDrinkFirst && drinkPool.length > 0) {
-    // 標題提到飲品／飲料／冰涼／解渴：直接優先從飲料池填滿最多 3 項，飲料不足 3 項才補小菜／湯品
-    for (const entry of drinkPool) tryPush(entry.m);
-    for (const entry of sidePool) tryPush(entry.m);
-    for (const entry of soupPool) tryPush(entry.m);
-    if (!hasMain) {
-      for (const entry of mainPool) tryPush(entry.m);
+  const takeUnique = (pool, maxCount = 3) => {
+    const out = [];
+    const seen = new Set();
+    for (const entry of pool) {
+      if (!entry || !entry.m || out.length >= maxCount) break;
+      const idKey = String(entry.m.id);
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      out.push(entry.m);
     }
-  } else if (wantSoupFirst && soupPool.length > 0) {
-    // 標題提到熱湯／湯品／暖胃：直接優先從湯品池填滿最多 3 項，不足 3 項再補小菜／飲品
-    for (const entry of soupPool) tryPush(entry.m);
-    for (const entry of sidePool) tryPush(entry.m);
-    for (const entry of drinkPool) tryPush(entry.m);
-    if (!hasMain) {
-      for (const entry of mainPool) tryPush(entry.m);
+    return out;
+  };
+
+  // 1. 標題為飲品推薦：只回傳 drinkPool（剩 2 杯顯示 2 杯、剩 1 杯顯示 1 杯），絕不拿炸物／湯品補位
+  //    進階防呆：若購物車已有飲料或 drinkPool 已空，切為「搭配一份人氣點心／小菜」（僅從 sidePool 挑選），皆無缺口則隱藏
+  if (wantDrinkFirst) {
+    if (!hasDrink && drinkPool.length > 0) {
+      return { mode: 'DRINK', title: localizedUpsellHint || drinkTitle, items: takeUnique(drinkPool, 3) };
     }
-  } else {
-    // 2. 一般情境：優先補齊購物車缺口，再依分數與 14 天熱銷補滿 3 道
-    if (hasMain && !hasDrinkOrSoup) {
-      const drinkSoupFirst = scored.find(x => x.role === 'DRINK' || x.role === 'SOUP');
-      if (drinkSoupFirst) tryPush(drinkSoupFirst.m);
+    if (!hasSideOrSnack && sidePool.length > 0) {
+      return { mode: 'SIDE', title: sideTitle, items: takeUnique(sidePool, 3) };
     }
-    if (hasMain && !hasSideOrSnack && sidePool.length > 0) {
-      tryPush(sidePool[0].m);
+    if (!hasMain && mainPool.length > 0) {
+      return { mode: 'MAIN', title: mainTitle, items: takeUnique(mainPool, 3) };
     }
-    for (const entry of scored) {
-      if (entry.score >= 35) tryPush(entry.m);
-    }
-    for (const pid of popularIds) {
-      const found = eligibleCandidates.find(m => String(m.id) === pid);
-      if (found) tryPush(found);
-    }
-    for (const entry of scored) {
-      tryPush(entry.m);
-    }
+    return emptyPlan;
   }
 
-  return picked;
+  // 2. 標題為熱湯推薦：只回傳 soupPool，絕不混入炸物或飲料；已有湯或湯品池空則依缺口切換文案與對應分類
+  if (wantSoupFirst) {
+    if (!hasSoup && soupPool.length > 0) {
+      return { mode: 'SOUP', title: localizedUpsellHint || soupTitle, items: takeUnique(soupPool, 3) };
+    }
+    if (!hasDrink && drinkPool.length > 0) {
+      return { mode: 'DRINK', title: drinkTitle, items: takeUnique(drinkPool, 3) };
+    }
+    if (!hasSideOrSnack && sidePool.length > 0) {
+      return { mode: 'SIDE', title: sideTitle, items: takeUnique(sidePool, 3) };
+    }
+    if (!hasMain && mainPool.length > 0) {
+      return { mode: 'MAIN', title: mainTitle, items: takeUnique(mainPool, 3) };
+    }
+    return emptyPlan;
+  }
+
+  // 3. 一般情境：依購物車實際缺口對應精準分類與標題（絕不圖文不符，無缺口則隱藏）
+  if (hasMain) {
+    if (!hasDrinkOrSoup && !hasSideOrSnack) {
+      const mixed = [];
+      const seen = new Set();
+      const pushOne = (entry) => {
+        if (!entry || !entry.m || mixed.length >= 3) return;
+        const k = String(entry.m.id);
+        if (seen.has(k)) return;
+        seen.add(k);
+        mixed.push(entry.m);
+      };
+      if (drinkPool.length > 0) pushOne(drinkPool[0]);
+      else if (soupPool.length > 0) pushOne(soupPool[0]);
+      if (sidePool.length > 0) pushOne(sidePool[0]);
+      for (const entry of scored) pushOne(entry);
+      if (mixed.length === 0) return emptyPlan;
+      return {
+        mode: 'MIXED',
+        title: localizedUpsellHint || trFn('AI 推薦加點', 'Recommended Add-ons', 'おすすめ追加', 'AI 추천 추가'),
+        items: mixed
+      };
+    }
+    if (!hasDrinkOrSoup && (drinkPool.length > 0 || soupPool.length > 0)) {
+      if (drinkPool.length > 0) return { mode: 'DRINK', title: drinkTitle, items: takeUnique(drinkPool, 3) };
+      return { mode: 'SOUP', title: soupTitle, items: takeUnique(soupPool, 3) };
+    }
+    if (!hasSideOrSnack && sidePool.length > 0) {
+      return { mode: 'SIDE', title: sideTitle, items: takeUnique(sidePool, 3) };
+    }
+    return emptyPlan;
+  }
+
+  // 購物車尚無主餐（例如只點了飲料或小菜）
+  if (mainPool.length > 0) {
+    return { mode: 'MAIN', title: mainTitle, items: takeUnique(mainPool, 3) };
+  }
+  if (!hasDrink && drinkPool.length > 0) {
+    return { mode: 'DRINK', title: drinkTitle, items: takeUnique(drinkPool, 3) };
+  }
+  if (!hasSideOrSnack && sidePool.length > 0) {
+    return { mode: 'SIDE', title: sideTitle, items: takeUnique(sidePool, 3) };
+  }
+  return emptyPlan;
+}
+
+function computeCartAiUpsellItems(store, cartItems) {
+  return computeCartAiUpsellPlan(store, cartItems).items;
 }
 
 function updateCartUI() {
@@ -8163,14 +8216,9 @@ function updateCartUI() {
     }
 
     const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
-    const upsellItems = !isStorePausedCart ? computeCartAiUpsellItems(store, state.cartItems) : [];
-    const cartCurLang = (typeof getCurrentAppLang === 'function' ? getCurrentAppLang() : (state.lang || 'zh-TW'));
-    const cartCiPack = (state.campusInsights && cartCurLang !== 'zh-TW' && state.campusInsights.i18n && state.campusInsights.i18n[cartCurLang])
-      ? state.campusInsights.i18n[cartCurLang]
-      : null;
-    const upsellTitle = (cartCiPack && cartCiPack.cartUpsellHint)
-      || (state.campusInsights && state.campusInsights.cartUpsellHint)
-      || t('AI 推薦加點', 'Recommended Add-ons', 'おすすめ追加', 'AI 추천 추가');
+    const upsellPlan = !isStorePausedCart ? computeCartAiUpsellPlan(store, state.cartItems) : { mode: 'NONE', title: '', items: [] };
+    const upsellItems = upsellPlan.items || [];
+    const upsellTitle = upsellPlan.title || t('AI 推薦加點', 'Recommended Add-ons', 'おすすめ追加', 'AI 추천 추가');
     const cartUpsellHtml = upsellItems.length > 0 ? `
       <div class="cart-upsell-section">
         <div class="cart-upsell-head">
