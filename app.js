@@ -7746,67 +7746,155 @@ function computeCartAiUpsellItems(store, cartItems) {
   );
   if (candidates.length === 0) return [];
 
-  const isDrinkOrSoup = (m) => /飲|茶|奶|湯|豆漿|紅茶|青茶|可樂|Drink|Soup|Tea/i.test(`${m.category || ''} ${m.name || ''}`);
-  const isSideOrSnack = (m) => /小菜|炸|酥|點心|副餐|配菜|雞塊|薯|甜不辣|豆腐|Side|Snack/i.test(`${m.category || ''} ${m.name || ''}`);
+  // 優先以 m.category 判斷角色，避免「香香炸雞飯捲」被誤判為炸物小菜，並排除「湯圓」避免炸湯圓被誤判成湯品
+  const MAIN_CAT_RE = /(飯捲|捲類|蔥抓餅|抓餅|蛋餅|便當|飯類|飯食|丼飯|蓋飯|咖哩|麵類|麵食|主餐|主食|套餐|鍋燒|水餃|鐵板|漢堡|吐司|三明治|義大利麵|燉飯|拉麵|烏龍|炒飯|燴飯|Main|Rice|Noodle|Bento|Kimbap|Roll|Combo|Meal)/i;
+  const DRINK_CAT_RE = /(飲料|飲品|茶飲|冷飲|熱飲|手搖|咖啡|果汁|豆漿|鮮奶|Drink|Beverage|Tea|Coffee)/i;
+  const SOUP_CAT_RE = /(湯品|熱湯|湯類|鍋物|Soup)/i;
+  const SIDE_CAT_RE = /(小菜|炸物|酥炸|點心|副餐|配菜|單點|炸雞|輕食|甜品|甜點|Side|Snack|Fried|Appetizer|Dessert)/i;
 
-  let hasDrinkOrSoup = false;
+  const DRINK_NAME_RE = /(紅茶|青茶|綠茶|烏龍|冬瓜|奶茶|鮮奶|豆漿|可樂|雪碧|汽水|咖啡|果汁|檸檬|蜜桃|果粒飲|飲$|茶$|Drink|Tea|Juice|Soda|Cola|Latte|Milk)/i;
+  const SOUP_NAME_RE = /(湯(?!圓)|味噌|羹|Soup|Broth)/i;
+  const SIDE_NAME_RE = /(小菜|炸|酥|點心|副餐|配菜|雞塊|薯條|薯餅|甜不辣|花枝丸|熱狗|雞米花|起司條|豆腐|湯圓|蘿蔔糕|洋蔥圈|地瓜球|Side|Snack|Fries|Nugget)/i;
+
+  const classifyUpsellRole = (rawItem) => {
+    if (!rawItem) return 'MAIN';
+    const cat = String(rawItem.category || '').trim();
+    const name = String(rawItem.baseName || rawItem.name || '').split(' [')[0].trim();
+
+    // 1. 分類優先（互斥）
+    if (DRINK_CAT_RE.test(cat)) return 'DRINK';
+    if (SOUP_CAT_RE.test(cat)) return 'SOUP';
+    if (MAIN_CAT_RE.test(cat)) return 'MAIN';
+    if (SIDE_CAT_RE.test(cat)) return 'SIDE';
+
+    // 2. 無明確分類時才用品名判斷（已排除「湯圓」誤判湯品）
+    if (DRINK_NAME_RE.test(name)) return 'DRINK';
+    if (SOUP_NAME_RE.test(name)) return 'SOUP';
+    if (SIDE_NAME_RE.test(name)) return 'SIDE';
+    return 'MAIN';
+  };
+
+  let hasDrink = false;
+  let hasSoup = false;
   let hasSideOrSnack = false;
   let hasMain = false;
   cartList.forEach(ci => {
     if (!ci) return;
-    if (isDrinkOrSoup(ci)) hasDrinkOrSoup = true;
-    else if (isSideOrSnack(ci)) hasSideOrSnack = true;
+    const ciName = String(ci.baseName || ci.name || '').split(' [')[0].trim();
+    const matchedMenu = store.menus.find(m =>
+      m && (String(m.id) === String(ci.id) || String(m.name || '').trim() === ciName)
+    ) || ci;
+    const role = classifyUpsellRole(matchedMenu);
+    if (role === 'DRINK') hasDrink = true;
+    else if (role === 'SOUP') hasSoup = true;
+    else if (role === 'SIDE') hasSideOrSnack = true;
     else hasMain = true;
   });
+  const hasDrinkOrSoup = hasDrink || hasSoup;
 
   const recCats = (state.campusInsights && Array.isArray(state.campusInsights.recommendedCategories))
     ? state.campusInsights.recommendedCategories
     : [];
+  const upsellHint = String((state.campusInsights && state.campusInsights.cartUpsellHint) || '').trim();
+  const wantDrinkFirst = /(飲品|飲料|冰涼|解渴|冷飲|茶飲)/i.test(upsellHint);
+  const wantSoupFirst = /(熱湯|湯品|暖胃|暖身)/i.test(upsellHint);
   const popularIds = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
 
-  const matchesRecCat = (m) => {
-    const txt = `${m.category || ''} ${m.name || ''}`;
-    return recCats.some(kw => kw && txt.includes(kw));
+  const matchesRecCat = (m, role) => {
+    const cat = String(m.category || '').trim();
+    const name = String(m.name || '').trim();
+    return recCats.some(kw => {
+      if (!kw) return false;
+      // 防止「湯」關鍵字誤匹配「炸湯圓」
+      if (kw.includes('湯') && role !== 'SOUP') return false;
+      // 防止「炸」關鍵字誤匹配主餐（如香香炸雞飯捲）
+      if (kw.includes('炸') && role === 'MAIN') return false;
+      return cat.includes(kw) || name.includes(kw);
+    });
   };
 
   const picked = [];
   const pickedIds = new Set();
-  const tryPush = (m) => {
-    if (!m || picked.length >= 3 || pickedIds.has(String(m.id))) return;
+  const tryPush = (m, limit = 3) => {
+    if (!m || picked.length >= limit || pickedIds.has(String(m.id))) return false;
     pickedIds.add(String(m.id));
     picked.push(m);
+    return true;
   };
 
-  // 1. 優先：符合 AI 今日情境推薦分類 + 補齊購物車缺口（點了主食沒點湯飲／小菜）
-  const scored = candidates.map(m => {
-    let score = 0;
-    const recHit = matchesRecCat(m);
-    const drinkSoup = isDrinkOrSoup(m);
-    const sideSnack = isSideOrSnack(m);
-    const popIdx = popularIds.indexOf(String(m.id));
+  // 當購物車內已有主餐時，不應再推薦其他主餐
+  const eligibleCandidates = hasMain
+    ? candidates.filter(m => classifyUpsellRole(m) !== 'MAIN')
+    : candidates;
+  if (eligibleCandidates.length === 0) return [];
 
-    if (recHit) score += 40;
-    if (hasMain && !hasDrinkOrSoup && drinkSoup) score += 50;
-    if (hasMain && !hasSideOrSnack && sideSnack) score += 35;
-    if (!hasMain && !drinkSoup && !sideSnack) score += 30;
+  const scored = eligibleCandidates.map(m => {
+    const role = classifyUpsellRole(m);
+    const recHit = matchesRecCat(m, role);
+    const popIdx = popularIds.indexOf(String(m.id));
+    let score = 0;
+
+    if (recHit) score += 36;
+    if (wantDrinkFirst && role === 'DRINK') score += 45;
+    if (wantSoupFirst && role === 'SOUP') score += 45;
+    if (hasMain && !hasDrinkOrSoup && (role === 'DRINK' || role === 'SOUP')) score += 40;
+    if (hasMain && !hasSideOrSnack && role === 'SIDE') score += 30;
+    if (!hasMain && role === 'MAIN') score += 35;
     if (popIdx >= 0) score += (25 - popIdx * 4);
     if ((Number(m.price) || 0) <= 65) score += 8;
-    return { m, score, drinkSoup, sideSnack };
+    return { m, role, score };
   }).sort((a, b) => b.score - a.score || (Number(a.m.price) || 0) - (Number(b.m.price) || 0));
 
-  for (const entry of scored) {
-    if (entry.score >= 35) tryPush(entry.m);
-  }
+  const drinkPool = scored.filter(x => x.role === 'DRINK');
+  const soupPool = scored.filter(x => x.role === 'SOUP');
+  const sidePool = scored.filter(x => x.role === 'SIDE');
+  const mainPool = scored.filter(x => x.role === 'MAIN');
 
-  // 2. 不足 3 道時由近 14 天熱銷 popularMenuIds 補齊
-  for (const pid of popularIds) {
-    const found = candidates.find(m => String(m.id) === pid);
-    if (found) tryPush(found);
-  }
-
-  // 3. 若仍不足 3 道，由剩餘候選餐點依分數補滿
-  for (const entry of scored) {
-    tryPush(entry.m);
+  // 1. 依標題文案優先對齊推薦順序
+  if (wantDrinkFirst && drinkPool.length > 0) {
+    // 標題提到飲品／飲料／冰涼／解渴：優先把飲料類排在前面（挑 1～2 項），剩餘名額再補真正的小菜或酥炸點心
+    const hasOtherPool = sidePool.length > 0 || soupPool.length > 0 || (!hasMain && mainPool.length > 0);
+    const frontDrinkQuota = hasOtherPool ? (hasDrink ? 1 : Math.min(2, drinkPool.length)) : 3;
+    for (let i = 0; i < drinkPool.length && picked.length < frontDrinkQuota; i++) {
+      tryPush(drinkPool[i].m);
+    }
+    for (const entry of sidePool) tryPush(entry.m);
+    for (const entry of soupPool) tryPush(entry.m);
+    for (const entry of drinkPool) tryPush(entry.m);
+    if (!hasMain) {
+      for (const entry of mainPool) tryPush(entry.m);
+    }
+  } else if (wantSoupFirst && soupPool.length > 0) {
+    const hasOtherPool = sidePool.length > 0 || drinkPool.length > 0 || (!hasMain && mainPool.length > 0);
+    const frontSoupQuota = hasOtherPool ? (hasSoup ? 1 : Math.min(2, soupPool.length)) : 3;
+    for (let i = 0; i < soupPool.length && picked.length < frontSoupQuota; i++) {
+      tryPush(soupPool[i].m);
+    }
+    for (const entry of sidePool) tryPush(entry.m);
+    for (const entry of drinkPool) tryPush(entry.m);
+    for (const entry of soupPool) tryPush(entry.m);
+    if (!hasMain) {
+      for (const entry of mainPool) tryPush(entry.m);
+    }
+  } else {
+    // 2. 一般情境：優先補齊購物車缺口，再依分數與 14 天熱銷補滿 3 道
+    if (hasMain && !hasDrinkOrSoup) {
+      const drinkSoupFirst = scored.find(x => x.role === 'DRINK' || x.role === 'SOUP');
+      if (drinkSoupFirst) tryPush(drinkSoupFirst.m);
+    }
+    if (hasMain && !hasSideOrSnack && sidePool.length > 0) {
+      tryPush(sidePool[0].m);
+    }
+    for (const entry of scored) {
+      if (entry.score >= 35) tryPush(entry.m);
+    }
+    for (const pid of popularIds) {
+      const found = eligibleCandidates.find(m => String(m.id) === pid);
+      if (found) tryPush(found);
+    }
+    for (const entry of scored) {
+      tryPush(entry.m);
+    }
   }
 
   return picked;
