@@ -6917,7 +6917,7 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
             <button type="button" class="filter-chip ${state.kdsSoundEnabled ? 'active' : ''}" style="padding:5px 10px; font-size:0.76rem;" onclick="toggleKdsSound()">
               ${state.kdsSoundEnabled ? `${t('新單語音播報：開', 'New Order Voice: ON', '新規音声：ON', '신규 음성: 켜짐')}` : `${t('新單語音播報：關', 'New Order Voice: OFF', '新規音声：OFF', '신규 음성: 꺼짐')}`}
             </button>
-            <input type="search" id="kdsSearchInputBox" class="select-input" style="width:200px; padding:6px 10px; font-size:0.8rem;" placeholder="${t('單號、手機或核銷碼 (Enter查雲端)', 'Order #, phone or code...')}" value="${escapeHtml(state.kdsSearchQuery)}" oninput="handleKdsSearchInput(this.value)" onkeydown="if(event.key==='Enter'){ event.preventDefault(); runKdsCloudOrderSearch(this.value); }">
+            <input type="search" id="kdsSearchInputBox" class="select-input" style="width:256px; max-width:100%; padding:6px 10px; font-size:0.78rem;" placeholder="${t('單號、手機或核銷碼 (Enter查雲端)', 'Order #, phone or code...')}" value="${escapeHtml(state.kdsSearchQuery)}" oninput="handleKdsSearchInput(this.value)" onkeydown="if(event.key==='Enter'){ event.preventDefault(); runKdsCloudOrderSearch(this.value); }">
             <button type="button" class="btn-tip-action" style="padding:6px 10px; font-size:0.76rem; background:#0F172A;" onclick="runKdsCloudOrderSearch()" title="${t('直接從雲端資料庫搜尋歷史單號、手機號碼或核銷碼', 'Search full order history in cloud D1')}">${t('雲端查單', 'Cloud Search')}</button>
           </div>
         </div>
@@ -8397,15 +8397,32 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   }).join('');
 
   const maxWait = Math.max(20, ...bucketStats.map(b => b.estWait));
+  const waitBaseY = 164;
+  const waitPlotH = 102;
+  const alertLineY = Math.max(46, Math.min(waitBaseY - 6, waitBaseY - Math.round((15 / maxWait) * waitPlotH)));
   const pts = bucketStats.map((b, i) => {
     const x = 45 + (i * (370 / Math.max(1, bucketStats.length - 1)));
-    const y = 145 - Math.round((b.estWait / maxWait) * 110);
+    const y = waitBaseY - Math.round((b.estWait / maxWait) * waitPlotH);
     return { x, y, w: b.estWait, count: b.count, rev: b.rev, label: b.label, key: b.key };
   });
+  const visibleWaitLabelIdxSet = new Set();
+  if (showBarTopText && pts.length > 0) {
+    const rankedPts = pts
+      .map((p, idx) => ({ idx, x: p.x, w: p.w, count: p.count }))
+      .filter(p => p.count > 0 || pts.length <= 6)
+      .sort((a, b) => (b.w - a.w) || (b.count - a.count) || (a.idx - b.idx));
+    const placedXs = [];
+    rankedPts.forEach(item => {
+      if (placedXs.every(px => Math.abs(px - item.x) >= 56)) {
+        visibleWaitLabelIdxSet.add(item.idx);
+        placedXs.push(item.x);
+      }
+    });
+  }
   const polylinePoints = pts.map(p => `${p.x},${p.y}`).join(' ');
-  const areaPoints = `45,145 ${polylinePoints} ${pts[pts.length - 1].x},145`;
+  const areaPoints = `45,${waitBaseY} ${polylinePoints} ${pts[pts.length - 1].x},${waitBaseY}`;
 
-  // 分類營收占比分析 & 套餐附餐飲料與加點統計（即時由 periodOrders 計算，並於雲端統計完整時對齊，確保桌機/平板/手機皆穩定呈現）
+  // 分類營收佔比分析 & 套餐附餐飲料與加點統計（即時由 periodOrders 計算，並於雲端統計完整時對齊，確保桌機/平板/手機皆穩定呈現）
   const menuCatById = {};
   const menuCatByName = {};
   (Array.isArray(store.menus) ? store.menus : []).forEach(m => {
@@ -8691,7 +8708,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
       <div class="charts-grid" style="margin-bottom:12px;">
         <div class="chart-card">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-            <span style="font-weight:900; font-size:0.94rem;">${t('分類營收占比分析', 'Category Revenue Share', 'カテゴリ別売上構成', '카테고리별 매출 비중')}</span>
+            <span style="font-weight:900; font-size:0.94rem;">${t('分類營收佔比分析', 'Category Revenue Share', 'カテゴリ別売上構成', '카테고리별 매출 비중')}</span>
             <span style="font-size:0.72rem; color:var(--text-secondary); font-weight:700;">${t('點擊分類篩選明細', 'Click category to filter')}</span>
           </div>
           ${effectiveCategoryBreakdown.length === 0 ? `
@@ -8820,24 +8837,27 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
             <span style="font-weight:900; font-size:0.94rem;">${t('各時段 15 分鐘尖峰密度與候餐時間曲線', '15-Min Peak Load & Wait Time Curve', '時間帯別ピーク・待ち時間推移', '시간대별 피크 부하 및 대기 시간 추이')}</span>
             <span style="font-size:0.74rem; color:var(--red); font-weight:800;">${t('紅虛線：15分鐘警戒', 'Red line: 15m alert', '赤破線: 15分警告', '빨간 점선: 15분 주의')}</span>
           </div>
-          <svg viewBox="0 0 460 175" style="width:100%; height:170px; overflow:visible;" onmouseleave="hideAnalyticsTooltip()">
-            <line x1="35" y1="62" x2="435" y2="62" stroke="#FCA5A5" stroke-dasharray="4 4" stroke-width="1.5" />
+          <svg viewBox="0 0 460 196" style="width:100%; height:190px; overflow:visible;" onmouseleave="hideAnalyticsTooltip()">
+            <line x1="35" y1="${alertLineY}" x2="435" y2="${alertLineY}" stroke="#FCA5A5" stroke-dasharray="4 4" stroke-width="1.5" />
             <polygon points="${areaPoints}" fill="rgba(16, 185, 129, 0.14)" />
             <polyline fill="none" stroke="#10B981" stroke-width="3" points="${polylinePoints}" />
             ${pts.map((p, i) => {
               const showPtLabel = (i % xLabelStep === 0) || (i === pts.length - 1);
+              const showWaitVal = visibleWaitLabelIdxSet.has(i);
+              const labelX = Math.max(38, Math.min(422, p.x));
+              const labelY = Math.max(18, p.y - 13);
               return `
               <g style="cursor:pointer;"
                  onmousemove="showAnalyticsTooltip(event, ${escapeJsAttr('' + p.label)}, ${escapeJsAttr('~' + p.w + minUnit + ' (' + p.count + ordUnit + ' / $' + p.rev + ')')}, ${escapeJsAttr(t('點擊篩選此時段訂單', 'Click to filter'))})"
                  ontouchstart="showAnalyticsTooltip(event, ${escapeJsAttr('' + p.label)}, ${escapeJsAttr('~' + p.w + minUnit + ' (' + p.count + ordUnit + ' / $' + p.rev + ')')}, ${escapeJsAttr(t('點擊篩選此時段訂單', 'Tap to filter'))})"
                  onclick="filterAnalyticsOrdersByKey('BUCKET', ${escapeJsAttr(p.key)}, ${escapeJsAttr(p.label)})">
-                <circle class="chart-interactive-point" cx="${p.x}" cy="${p.y}" r="${pts.length > 16 ? '3.5' : '5.5'}" fill="#FFFFFF" stroke="#059669" stroke-width="${pts.length > 16 ? '2' : '3'}" />
-                ${showBarTopText ? `<text x="${p.x}" y="${p.y - 10}" text-anchor="middle" font-size="10" font-weight="900" fill="#065F46">${p.w}${minUnit}(${p.count}${ordUnit})</text>` : ''}
-                ${showPtLabel ? `<text x="${p.x}" y="164" text-anchor="middle" font-size="${pts.length > 10 ? '9' : '10.5'}" font-weight="700" fill="#64748B">${escapeHtml(p.label)}</text>` : ''}
+                <circle class="chart-interactive-point" cx="${p.x}" cy="${p.y}" r="${pts.length > 16 ? '3.5' : '5'}" fill="#FFFFFF" stroke="#059669" stroke-width="${pts.length > 16 ? '2' : '2.8'}" />
+                ${showWaitVal ? `<text x="${labelX}" y="${labelY}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#065F46" paint-order="stroke" stroke="#FFFFFF" stroke-width="3.5" stroke-linejoin="round">${p.w}${minUnit}(${p.count}${ordUnit})</text>` : ''}
+                ${showPtLabel ? `<text x="${p.x}" y="184" text-anchor="middle" font-size="${pts.length > 10 ? '9' : '10.5'}" font-weight="700" fill="#64748B">${escapeHtml(p.label)}</text>` : ''}
               </g>
             `;
             }).join('')}
-            <line x1="35" y1="145" x2="435" y2="145" stroke="#CBD5E1" stroke-width="1.5" />
+            <line x1="35" y1="${waitBaseY}" x2="435" y2="${waitBaseY}" stroke="#CBD5E1" stroke-width="1.5" />
           </svg>
         </div>
 
@@ -8848,7 +8868,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
           <div style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem; color:#1E293B; line-height:1.5;">
             <div style="background:#FFFFFF; padding:8px 12px; border-radius:10px; border-left:4px solid #4F46E5;">
               <strong>${t('本區間人氣王備料建議：', 'Top Seller Prep Recommendation:', '人気1位 仕込み提案：', '인기 1위 재료 준비 제안:')}</strong><br>
-              ${t('銷量第一名：', 'Top item: ', '売上1位：', '판매 1위: ')}<strong data-dish-name="1">${escapeHtml(topPie.name)}</strong> (<strong>${topPie.qty}${pcsUnit} / NT$ ${topPie.rev}</strong>, ${topPie.pct}%).
+              ${t('銷量第一名：', 'Top item: ', '売上1位：', '판매 1위: ')}<strong data-dish-name="1">${escapeHtml(topPie.name)}</strong>${(state.lang === 'zh-TW' || state.lang === 'ja') ? `（<strong>${topPie.qty}${pcsUnit} / NT$ ${topPie.rev}</strong>，${topPie.pct}%）。` : ` (<strong>${topPie.qty}${pcsUnit} / NT$ ${topPie.rev}</strong>, ${topPie.pct}%).`}
             </div>
             <div style="background:#FFFFFF; padding:8px 12px; border-radius:10px; border-left:4px solid #10B981;">
               <strong>${t('未來預訂排程與配額隔離保護：', 'Future Pre-order Quota Isolation:', '未来予約枠の分離保護：', '미래 예약 정원 격리 보호:')}</strong><br>
@@ -9449,7 +9469,7 @@ function renderMerchantSettingsPanel(store) {
               </div>
               <div>
                 <label class="field-label" style="color:var(--red);">${t('管理 PIN (4~8碼) *', 'Store PIN (4-8) *', '管理PIN *', '관리 PIN *')}</label>
-                <input type="password" id="newStorePinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="4-8 digits" value="">
+                <input type="password" id="newStorePinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="${t('輸入 4~8 位數字', '4-8 digits', '4〜8桁の数字', '4~8자리 숫자')}" value="">
               </div>
               <button type="button" class="btn-tip-action" style="height:40px;" onclick="createNewMerchantStore()">＋ ${t('建立餐廳', 'Create', '作成', '생성')}</button>
             </div>
@@ -9662,7 +9682,7 @@ function renderMerchantSettingsPanel(store) {
             </div>
             <div>
               <label class="field-label">${t('新店長 PIN (4~8碼) *', 'New Manager PIN (4-8) *', '新しい店長PIN *', '새 점장 PIN *')}</label>
-              <input type="password" id="cfgMerchantPinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="4-8 digits" value="">
+              <input type="password" id="cfgMerchantPinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="${t('輸入 4~8 位數字', '4-8 digits', '4〜8桁の数字', '4~8자리 숫자')}" value="">
             </div>
             <div>
               <button type="button" class="btn-outline" style="height:40px; width:100%;" onclick="saveNewMerchantPin()">${t('更新店長 PIN', 'Update PIN', '店長PIN更新', '점장 PIN 변경')}</button>
@@ -9706,7 +9726,7 @@ function renderMerchantSettingsPanel(store) {
               </div>
               <div>
                 <label class="field-label">${t('個人 PIN (4~8碼) *', 'PIN (4-8) *', '個別PIN *', '개인 PIN *')}</label>
-                <input type="password" id="newStaffAccPinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="4-8 digits">
+                <input type="password" id="newStaffAccPinInput" maxlength="8" inputmode="numeric" class="select-input" placeholder="${t('輸入 4~8 位數字', '4-8 digits', '4〜8桁の数字', '4~8자리 숫자')}">
               </div>
               <button type="button" class="btn-tip-action" style="height:40px; background:#059669;" onclick="addStaffAccountUi()">＋ ${t('新增', 'Add', '追加', '추가')}</button>
             </div>

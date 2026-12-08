@@ -1277,14 +1277,20 @@ select.select-input {
   border-radius: 20px;
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
-  padding: 12px 8px;
+  padding: 12px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   flex-shrink: 0;
+}
+
+.store-left-rail::-webkit-scrollbar {
+  display: none;
 }
 
 .store-rail-btn,
@@ -2683,7 +2689,7 @@ select.select-input {
 
   /* #5 手機版極簡化頂部導覽列與店內橫幅，讓第一屏立刻看到餐點 */
   .app-header {
-    padding: 7px 12px;
+    padding: 7px 10px;
   }
 
   .header-inner {
@@ -2714,10 +2720,21 @@ select.select-input {
 
   .btn-my-orders,
   .btn-line {
-    padding: 5px 9px !important;
-    font-size: 0.74rem !important;
+    padding: 5px 8px !important;
+    font-size: 0.72rem !important;
     white-space: nowrap;
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .btn-my-orders > span:first-child,
+  #headerLineBtnText {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
 
   body:not(.merchant-mobile-compact) .header-inner > div:last-child {
@@ -2725,24 +2742,25 @@ select.select-input {
     flex-wrap: nowrap !important;
     align-items: center !important;
     width: 100%;
-    gap: 6px !important;
+    gap: 5px !important;
     min-width: 0;
+    overflow: hidden;
   }
 
   .header-lang-wrap {
     margin-left: auto;
     flex-shrink: 0;
-    padding: 0 5px 0 6px !important;
+    padding: 0 4px 0 5px !important;
   }
 
   .header-lang-select {
-    width: 78px !important;
-    max-width: 84px !important;
+    width: 68px !important;
+    max-width: 72px !important;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 4px 2px 4px 3px !important;
-    font-size: 0.74rem !important;
+    padding: 4px 1px 4px 2px !important;
+    font-size: 0.72rem !important;
   }
 
   .campus-btn {
@@ -2926,20 +2944,21 @@ select.select-input {
   body:not(.merchant-mobile-compact) .header-inner > div:last-child {
     flex-wrap: nowrap !important;
     width: 100%;
-    gap: 6px !important;
+    gap: 5px !important;
+    overflow: hidden;
   }
 
   .header-lang-wrap {
     margin-left: auto;
     flex-shrink: 0;
-    padding: 0 5px 0 6px !important;
+    padding: 0 4px 0 5px !important;
   }
 
   .header-lang-select {
-    width: 78px !important;
-    max-width: 84px !important;
-    padding: 4px 2px 4px 3px !important;
-    font-size: 0.74rem !important;
+    width: 68px !important;
+    max-width: 72px !important;
+    padding: 4px 1px 4px 2px !important;
+    font-size: 0.72rem !important;
   }
 }
 
@@ -5871,10 +5890,11 @@ body.merchant-mobile-compact .charts-grid {
 .kds-mobile-status-strip {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: visible;
   padding-bottom: 2px;
 }
 
@@ -5885,8 +5905,8 @@ body.merchant-mobile-compact .charts-grid {
 .kds-m-status {
   flex-shrink: 0;
   white-space: nowrap;
-  padding: 5px 11px !important;
-  font-size: 0.78rem !important;
+  padding: 4px 9px !important;
+  font-size: 0.74rem !important;
 }
 
 .kds-mobile-adv-drawer > summary {
@@ -8962,4 +8982,141 @@ body.portal-mode-active {
 body.portal-mode-active .container,
 body.portal-mode-active .page-container {
   max-width: 1120px;
+}
+
+/* ==================== v26.26 QA 修正 (#4 PIN 視窗緊湊無捲軸 / #14 店家端桌機與平板橫向單列頁首) ==================== */
+#storePinModal .modal-card {
+  max-height: 94dvh;
+}
+
+#storePinModal .modal-header {
+  padding: 11px 16px;
+}
+
+#storePinModal .modal-body {
+  padding: 12px 16px;
+}
+
+#storePinModal .pin-dots-row {
+  margin: 8px 0;
+  gap: 6px;
+}
+
+#storePinModal .pin-dot-box {
+  width: 34px;
+  height: 38px;
+  font-size: 1.15rem;
+}
+
+#storePinModal .pos-numpad-grid {
+  gap: 6px;
+  margin-bottom: 8px !important;
+}
+
+#storePinModal .pos-numpad-key {
+  height: 42px;
+  font-size: 1.12rem;
+}
+
+#storePinModal #storePinSubmitBtn {
+  padding: 11px 14px;
+  font-size: 0.94rem;
+}
+
+@media (min-width: 901px) {
+  body.store-mode-active:not(.merchant-mobile-compact) .app-header {
+    padding: 8px 14px;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .header-inner {
+    max-width: 1440px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .brand-title-group {
+    flex-wrap: nowrap;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .brand-logo-icon-img {
+    width: 30px;
+    height: 30px;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .brand-logo-text-img {
+    height: 22px;
+  }
+
+  body.store-mode-active.merchant-unlocked:not(.merchant-mobile-compact) .role-badge {
+    display: none !important;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .header-inner > div:last-child {
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+    min-width: 0;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls {
+    flex-wrap: nowrap !important;
+    gap: 5px !important;
+    min-width: 0;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .store-status-toggle,
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .filter-chip,
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .btn-danger-soft {
+    padding: 5px 9px !important;
+    font-size: 0.75rem !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #storeTopSwitcher {
+    min-width: 150px !important;
+    max-width: 220px;
+    height: 34px;
+    min-height: 34px;
+    padding: 4px 8px !important;
+    font-size: 0.78rem !important;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #storeTerminalNameplate {
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8rem;
+    padding: 4px 10px;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) .header-lang-wrap {
+    flex-shrink: 0;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1220px) {
+  body.store-mode-active.merchant-unlocked:not(.merchant-mobile-compact) #syncText {
+    display: none;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .store-status-toggle,
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .filter-chip,
+  body.store-mode-active:not(.merchant-mobile-compact) #headerStoreControls .btn-danger-soft {
+    padding: 5px 7px !important;
+    font-size: 0.72rem !important;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #storeTopSwitcher {
+    min-width: 130px !important;
+    max-width: 170px;
+  }
+
+  body.store-mode-active:not(.merchant-mobile-compact) #storeTerminalNameplate {
+    max-width: 155px;
+    font-size: 0.76rem;
+    padding: 4px 8px;
+  }
 }

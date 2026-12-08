@@ -1364,7 +1364,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.25`;
+    script.src = `${base}merchant.js?v=26.26`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -7130,7 +7130,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
       ${Array.isArray(store.comboDiscounts) && store.comboDiscounts.some(r => r && r.active !== false) ? `
         <div style="margin-top:8px; background:#ECFDF5; border:1px solid #A7F3D0; color:#065F46; padding:7px 11px; border-radius:10px; font-size:0.78rem; font-weight:850; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
           <span>${t('組合優惠：', 'Combo Deals: ', 'セット割引：', '세트 할인: ')}</span>
-          ${store.comboDiscounts.filter(r => r && r.active !== false).map(r => `<span style="background:#FFFFFF; border:1px solid #6EE7B7; padding:2px 8px; border-radius:999px; font-size:0.74rem;">${escapeHtml(trTerm(r.name || `${r.matchA} + ${r.matchB}`))} ${t(`折 $${r.discountAmount}`, `-$${r.discountAmount}`, `$${r.discountAmount}引き`, `$${r.discountAmount} 할인`)}</span>`).join('')}
+          ${store.comboDiscounts.filter(r => r && r.active !== false).map(r => `<span style="background:#FFFFFF; border:1px solid #6EE7B7; padding:2px 8px; border-radius:999px; font-size:0.74rem;">${escapeHtml(trTerm(r.name || `${r.matchA} + ${r.matchB}`))} ${t(`折 NT$ ${r.discountAmount}`, `-NT$ ${r.discountAmount}`, `NT$ ${r.discountAmount}引き`, `NT$ ${r.discountAmount} 할인`)}</span>`).join('')}
         </div>
       ` : ''}
 

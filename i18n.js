@@ -1,5 +1,5 @@
 // =========================================================================
-// MealFlow v26.25 — 結構化 8 語系精準翻譯核心引擎
+// MealFlow v26.26 — 結構化 8 語系精準翻譯核心引擎
 // (zh-TW / en / ja / ko / fr / ms / vi / id)
 // 保留 t(zh, en, ja, ko) 向下相容，並以 EXTRA_UI_LOCALES 與動態樣式支援 fr/ms/vi/id！
 // =========================================================================
@@ -1444,8 +1444,8 @@ function matchExtraLocaleDynamicPattern(zhStr, lang) {
     const map = { fr: `Maintenant (~${m[1]} min)`, ms: `Sekarang (~${m[1]}m)`, vi: `Làm ngay (~${m[1]}p)`, id: `Sekarang (~${m[1]} mnt)` };
     return map[lang];
   }
-  if ((m = s.match(/^折\s*\$(\d+)$/))) {
-    const map = { fr: `-$${m[1]}`, ms: `-$${m[1]}`, vi: `Giảm $${m[1]}`, id: `Diskon $${m[1]}` };
+  if ((m = s.match(/^折\s*(?:NT)?\$\s*(\d+)$/))) {
+    const map = { fr: `-NT$ ${m[1]}`, ms: `-NT$ ${m[1]}`, vi: `Giảm NT$ ${m[1]}`, id: `Diskon NT$ ${m[1]}` };
     return map[lang];
   }
   if ((m = s.match(/^近\s*14\s*天熱銷\s*Top\s*(\d+)$/i))) {
