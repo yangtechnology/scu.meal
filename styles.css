@@ -1091,8 +1091,7 @@ body.store-mode-active .page-container,
 
 input[type="date"],
 input[type="time"],
-input.select-input,
-select.select-input {
+input.select-input {
   -webkit-appearance: none;
   appearance: none;
   display: block;
@@ -1111,12 +1110,19 @@ input[type="time"] {
 }
 
 select.select-input {
+  -webkit-appearance: auto;
+  appearance: auto;
+  display: inline-block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 42px;
   min-height: 42px;
-  line-height: 1.4;
-  padding-right: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75l3.5-3.5' stroke='%23475569' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
+  line-height: 1.35;
+  padding: 8px 10px;
+  background-image: none;
+  white-space: nowrap;
 }
 
 @media (max-width: 560px) {
@@ -1146,18 +1152,33 @@ select.select-input {
 
 .btn-view-cart {
   width: 100%;
-  padding: 15px 22px;
+  padding: 15px 20px;
   background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
   color: #FFFFFF;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 20px;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 800;
   box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cart-bar-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.cart-bar-total {
+  font-size: 1.15rem;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-view-cart:hover:not(:disabled) {
@@ -1175,11 +1196,28 @@ select.select-input {
 .cart-count-pill {
   background: var(--brand);
   color: #FFFFFF;
-  padding: 4px 13px;
+  padding: 4px 12px;
   border-radius: 999px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: 0 2px 8px rgba(255, 90, 31, 0.35);
+}
+
+@media (max-width: 480px) {
+  .btn-view-cart {
+    padding: 13px 14px;
+    font-size: 0.9rem;
+    gap: 6px;
+  }
+  .cart-count-pill {
+    padding: 4px 10px;
+    font-size: 0.78rem;
+  }
+  .cart-bar-total {
+    font-size: 1.02rem;
+  }
 }
 
 /* ==================== 預訂時段配額標示 (Slot Capacity Quota) ==================== */
@@ -2815,22 +2853,17 @@ select.select-input {
 }
 
 .header-lang-chevron {
-  width: 12px;
-  height: 12px;
-  color: #64748B;
-  pointer-events: none;
-  flex-shrink: 0;
-  margin-left: 2px;
+  display: none;
 }
 
 .header-lang-select {
-  appearance: none;
-  -webkit-appearance: none;
+  appearance: auto;
+  -webkit-appearance: auto;
   background: transparent;
   color: var(--text-primary);
   border: none;
   border-radius: 999px;
-  padding: 5px 4px 5px 5px;
+  padding: 5px 2px 5px 4px;
   font-size: 0.76rem;
   font-weight: 800;
   cursor: pointer;
@@ -2839,6 +2872,54 @@ select.select-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 平板直螢幕 (641px–900px) 保持頂部導覽列單行不換行 */
+@media (min-width: 641px) and (max-width: 900px) {
+  .app-header {
+    padding: 8px 14px;
+  }
+
+  .header-inner {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .brand-title-group {
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .brand-logo-icon-img {
+    width: 30px;
+    height: 30px;
+  }
+
+  .brand-logo-text-img {
+    height: 22px;
+  }
+
+  .role-badge {
+    display: none !important;
+  }
+
+  #syncText {
+    display: none;
+  }
+
+  .header-inner > div:last-child {
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+    flex-shrink: 0;
+  }
+
+  .btn-my-orders,
+  .btn-line {
+    padding: 5px 10px !important;
+    font-size: 0.76rem !important;
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 640px) {

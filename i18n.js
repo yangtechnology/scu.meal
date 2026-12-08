@@ -1,5 +1,5 @@
 // =========================================================================
-// MealFlow v26.24 — 結構化 8 語系精準翻譯核心引擎
+// MealFlow v26.25 — 結構化 8 語系精準翻譯核心引擎
 // (zh-TW / en / ja / ko / fr / ms / vi / id)
 // 保留 t(zh, en, ja, ko) 向下相容，並以 EXTRA_UI_LOCALES 與動態樣式支援 fr/ms/vi/id！
 // =========================================================================
@@ -61,6 +61,16 @@ const EXTRA_UI_LOCALES = {
     '今日推薦': 'Choix du jour',
     '常點快選': 'Recommander vite',
     'AI 選餐助手': 'Conseiller IA',
+    'AI 預估依據': 'Base IA',
+    '動態候餐時間・可解釋 AI 依據': 'Temps d’attente · Explication IA',
+    '即時廚房負荷': 'Charge cuisine',
+    '單位': 'unités',
+    '負載': 'Charge',
+    '計算模型': 'Modèle de calcul',
+    '實測自我校正': 'Auto-calibration',
+    '依即時爐上單品複雜度與消化速率即時推算': 'Calculé en temps réel selon la complexité des plats et le débit de cuisine',
+    '趙班長海苔飯捲': 'Kimbap Capt. Zhao',
+    '人氣飯捲・抓餅輕食': 'Kimbap & Crêpes croustillantes',
     '返回餐廳列表': 'Restaurants',
     '專屬門市掃碼點餐': 'Commande sur place',
     '組合優惠：': 'Menus promo : ',
@@ -403,6 +413,16 @@ const EXTRA_UI_LOCALES = {
     '今日推薦': 'Pilihan Hari Ini',
     '常點快選': 'Pesan Semula Pantas',
     'AI 選餐助手': 'Penasihat AI',
+    'AI 預估依據': 'Asas AI',
+    '動態候餐時間・可解釋 AI 依據': 'Anggaran Masa · Penjelasan AI',
+    '即時廚房負荷': 'Beban Dapur',
+    '單位': 'unit',
+    '負載': 'Beban',
+    '計算模型': 'Model Giliran',
+    '實測自我校正': 'Kalibrasi Kendiri',
+    '依即時爐上單品複雜度與消化速率即時推算': 'Dianggarkan secara langsung daripada kerumitan hidangan dan kadar dapur',
+    '趙班長海苔飯捲': 'Kimbap Kapten Zhao',
+    '人氣飯捲・抓餅輕食': 'Kimbap & Lempeng Rangup',
     '返回餐廳列表': 'Senarai Kedai',
     '專屬門市掃碼點餐': 'Pesanan QR Gerai',
     '組合優惠：': 'Kombo Jimat: ',
@@ -745,6 +765,16 @@ const EXTRA_UI_LOCALES = {
     '今日推薦': 'Gợi ý hôm nay',
     '常點快選': 'Đặt lại nhanh',
     'AI 選餐助手': 'Trợ lý chọn món AI',
+    'AI 預估依據': 'Cơ sở AI',
+    '動態候餐時間・可解釋 AI 依據': 'Dự đoán thời gian · Giải thích AI',
+    '即時廚房負荷': 'Tải bếp hiện tại',
+    '單位': 'đơn vị',
+    '負載': 'Tải',
+    '計算模型': 'Mô hình tính toán',
+    '實測自我校正': 'Tự hiệu chỉnh',
+    '依即時爐上單品複雜度與消化速率即時推算': 'Ước tính trực tiếp từ độ phức tạp món đang nấu và tốc độ ra món',
+    '趙班長海苔飯捲': 'Cơm cuộn Đội trưởng Triệu',
+    '人氣飯捲・抓餅輕食': 'Cơm cuộn & Bánh hành giòn',
     '返回餐廳列表': 'Danh sách quán',
     '專屬門市掃碼點餐': 'Đặt món tại quầy',
     '組合優惠：': 'Ưu đãi combo: ',
@@ -1087,6 +1117,16 @@ const EXTRA_UI_LOCALES = {
     '今日推薦': 'Pilihan Hari Ini',
     '常點快選': 'Pesan Lagi Cepat',
     'AI 選餐助手': 'Asisten AI',
+    'AI 預估依據': 'Dasar AI',
+    '動態候餐時間・可解釋 AI 依據': 'Estimasi Waktu · Penjelasan AI',
+    '即時廚房負荷': 'Beban Dapur',
+    '單位': 'unit',
+    '負載': 'Beban',
+    '計算模型': 'Rumus Antrean',
+    '實測自我校正': 'Kalibrasi Mandiri',
+    '依即時爐上單品複雜度與消化速率即時推算': 'Dihitung langsung dari kompleksitas menu aktif dan kecepatan dapur',
+    '趙班長海苔飯捲': 'Kimbap Kapten Zhao',
+    '人氣飯捲・抓餅輕食': 'Kimbap & Martabak Renyah',
     '返回餐廳列表': 'Daftar Restoran',
     '專屬門市掃碼點餐': 'Pesan QR Gerai',
     '組合優惠：': 'Promo Paket: ',
@@ -1484,6 +1524,28 @@ function matchExtraLocaleDynamicPattern(zhStr, lang) {
   }
   if ((m = s.match(/^餐具\(\+\$(\d+)\)$/))) {
     const map = { fr: `Couverts (+$${m[1]})`, ms: `Alat makan (+$${m[1]})`, vi: `Dụng cụ (+$${m[1]})`, id: `Alat makan (+$${m[1]})` };
+    return map[lang];
+  }
+  if ((m = s.match(/^目前預估約\s*(\d+)\s*分$/))) {
+    const map = { fr: `Est. ~${m[1]} min`, ms: `Anggaran ~${m[1]} min`, vi: `Dự kiến ~${m[1]} phút`, id: `Estimasi ~${m[1]} mnt` };
+    return map[lang];
+  }
+  if ((m = s.match(/^基礎備餐\s*(\d+)\s*分\s*[＋+]\s*佇列擁擠權重估算\s*(\d+)\s*分$/))) {
+    const map = {
+      fr: `Base ${m[1]} min + pondération file est. ${m[2]} min`,
+      ms: `Asas ${m[1]}m + anggaran giliran ${m[2]}m`,
+      vi: `Cơ bản ${m[1]}p + ước tính hàng chờ ${m[2]}p`,
+      id: `Dasar ${m[1]} mnt + bobot antrean ${m[2]} mnt`
+    };
+    return map[lang];
+  }
+  if ((m = s.match(/^已結合今日近\s*(\d+)\s*筆真實出餐耗時（均時\s*(\d+)\s*分）動態校正$/))) {
+    const map = {
+      fr: `Calibré sur ${m[1]} temps réels aujourd’hui (moy. ${m[2]} min)`,
+      ms: `Dikalibrasi dengan ${m[1]} masa sebenar hari ini (purata ${m[2]}m)`,
+      vi: `Hiệu chỉnh từ ${m[1]} đơn thực tế hôm nay (TB ${m[2]} phút)`,
+      id: `Dikalibrasi dari ${m[1]} waktu masak aktual hari ini (rata-rata ${m[2]} mnt)`
+    };
     return map[lang];
   }
   if ((m = s.match(/^選餐顧問對話紀錄\s*\((\d+)\s*則\)$/))) {

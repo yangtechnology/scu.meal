@@ -1364,7 +1364,7 @@ function ensureMerchantModuleLoaded() {
     }
     const script = document.createElement('script');
     const base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
-    script.src = `${base}merchant.js?v=26.24`;
+    script.src = `${base}merchant.js?v=26.25`;
     script.async = false;
     script.onload = () => resolve(true);
     script.onerror = () => {
@@ -3253,8 +3253,8 @@ function ensureSharedModalsMounted() {
         <div class="floating-cart-inner">
           <button type="button" id="viewCartBtn" class="btn-view-cart" onclick="openCartModal()" disabled>
             <span id="cartItemCountBadge" class="cart-count-pill">0 份</span>
-            <span style="white-space:nowrap;">${typeof mfIcon === 'function' ? mfIcon('cart') : ''} 查看購物車</span>
-            <span id="cartPreviewTotal" style="font-size:1.2rem; font-weight:900;">NT$ 0</span>
+            <span class="cart-bar-label">${typeof mfIcon === 'function' ? mfIcon('cart') : ''} 查看購物車</span>
+            <span id="cartPreviewTotal" class="cart-bar-total">NT$ 0</span>
           </button>
         </div>
       </div>
@@ -6861,7 +6861,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
           <h3 class="category-group-title">
             <span class="category-accent-bar" aria-hidden="true"></span>
             <span>${escapeHtml(trTerm(cat))}</span>
-            <span style="font-size:0.74rem; font-weight:700; color:var(--text-muted); margin-left:auto;">${grouped[cat].length} ${t('道餐點', 'items')}</span>
+            <span style="font-size:0.74rem; font-weight:700; color:var(--text-muted); margin-left:auto;">${grouped[cat].length} ${t('道餐點', grouped[cat].length === 1 ? 'item' : 'items')}</span>
           </h3>
           <div style="display:grid; grid-template-columns:1fr; gap:12px;">
             ${grouped[cat].map(item => {
@@ -8283,7 +8283,7 @@ function updateCartUI() {
   const viewCartBtn = document.getElementById('viewCartBtn');
   const countEl = document.getElementById('cartItemCountBadge');
   const previewTotalEl = document.getElementById('cartPreviewTotal');
-  if (countEl) countEl.innerText = t(`${totalCount} 份`, `${totalCount} items`, `${totalCount}点`, `${totalCount}개`);
+  if (countEl) countEl.innerText = t(`${totalCount} 份`, totalCount === 1 ? '1 item' : `${totalCount} items`, `${totalCount}点`, `${totalCount}개`);
   if (previewTotalEl) previewTotalEl.innerText = `NT$ ${finalTotal}`;
   if (viewCartBtn) viewCartBtn.disabled = totalCount === 0 || isStorePausedCart;
 
@@ -8511,7 +8511,7 @@ function updateCartUI() {
     if (footerEl) {
       footerEl.innerHTML = `
         <div class="cart-footer-summary">
-          <span class="cart-footer-label">${t('總計', 'Total', '合計', '총액')} (${totalCount} ${t('份', 'items', '点', '개')})</span>
+          <span class="cart-footer-label">${t('總計', 'Total', '合計', '총액')} (${totalCount} ${t('份', totalCount === 1 ? 'item' : 'items', '点', '개')})</span>
           <span id="cartModalTotal" class="cart-footer-total">${discount > 0 ? `<small class="cart-footer-saved">-${discount}</small>` : ''}NT$ ${finalTotal}</span>
         </div>
         <button type="button" class="btn-tip-action cart-btn-next" ${isStorePausedCart ? 'disabled' : ''} onclick="setCartStep(2)">

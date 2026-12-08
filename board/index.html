@@ -43,12 +43,12 @@
     }
 
     .tv-shell {
-      display: grid;
-      grid-template-rows: auto 1fr auto;
+      display: flex;
+      flex-direction: column;
       height: 100vh;
       width: 100vw;
-      padding: clamp(12px, 1.8vw, 24px);
-      gap: clamp(12px, 1.5vw, 20px);
+      padding: clamp(12px, 1.6vw, 22px);
+      gap: clamp(10px, 1.3vw, 18px);
     }
 
     /* 頂部資訊列 */
@@ -179,6 +179,7 @@
 
     /* 主雙欄叫號舞台（麥當勞 / 速食店大螢幕比例） */
     .tv-stage {
+      flex: 1;
       display: grid;
       grid-template-columns: 40% 1fr;
       gap: clamp(14px, 1.8vw, 24px);
@@ -258,18 +259,19 @@
     /* 製作中號碼格 */
     .prep-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(clamp(130px, 13vw, 210px), 1fr));
-      gap: clamp(10px, 1.2vw, 16px);
+      grid-template-columns: repeat(auto-fill, minmax(clamp(120px, 10.5vw, 168px), 1fr));
+      gap: clamp(8px, 1vw, 14px);
       align-content: start;
     }
 
     .prep-num-card {
       background: var(--bg-card-prep);
       border: 2px solid #475569;
-      border-radius: 18px;
-      padding: clamp(14px, 1.6vw, 24px) 10px;
+      border-radius: 16px;
+      padding: clamp(10px, 1.15vh, 18px) 8px;
       text-align: center;
-      font-size: clamp(2.1rem, 3.8vw, 4.4rem);
+      font-size: clamp(1.85rem, 3.05vw, 3.4rem);
+      line-height: 1.15;
       font-weight: 900;
       color: #F8FAFC;
       font-variant-numeric: tabular-nums;
@@ -404,24 +406,22 @@
     }
     .tv-qr-box svg { width: 100%; height: 100%; }
 
-    /* 自動播放音訊解鎖提示條 */
+    /* 自動播放音訊解鎖提示條（內嵌於頂部與舞台間，不壓邊線、點擊即隱藏） */
     .tv-audio-unlock-bar {
-      position: fixed;
-      bottom: 112px;
-      left: 50%;
-      transform: translateX(-50%);
+      align-self: center;
       background: rgba(255, 90, 31, 0.96);
       color: #FFFFFF;
-      padding: 12px 24px;
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      padding: 8px 20px;
       border-radius: 999px;
-      font-size: 1rem;
+      font-size: 0.92rem;
       font-weight: 900;
-      box-shadow: 0 12px 32px rgba(255, 90, 31, 0.45);
+      box-shadow: 0 8px 22px rgba(255, 90, 31, 0.35);
       cursor: pointer;
-      z-index: 50;
       display: none;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
     }
 
     /* 投屏指南彈窗 */
@@ -508,6 +508,11 @@
       </div>
     </header>
 
+    <!-- 音訊自動解鎖提示（獨立列不遮擋主區與頁尾邊線） -->
+    <button type="button" id="tvAudioUnlockBar" class="tv-audio-unlock-bar" onclick="unlockTvAudioAndFullscreen()">
+      點擊畫面啟用電視叫號叮咚與語音播報
+    </button>
+
     <!-- 主雙欄麥當勞風格叫號舞台 -->
     <main class="tv-stage">
       <!-- 左側：製作中 -->
@@ -548,7 +553,7 @@
     <!-- 底部提示與掃碼點餐 QR -->
     <footer class="tv-footer">
       <div>
-        <div class="tv-footer-notice" id="tvFooterMain">請留意您的取餐號碼，顯示於右側綠區請攜帶手機憑證或收據至櫃檯取餐</div>
+        <div class="tv-footer-notice" id="tvFooterMain">請留意您的取餐號碼，顯示於右側綠區時，請攜帶手機憑證或收據至櫃檯取餐</div>
         <div class="tv-footer-meta" id="tvFooterMeta">MealFlow 智慧雲端叫號看板・每 5 秒自動同步・免登入防休眠</div>
       </div>
       <div class="tv-qr-dock">
@@ -560,11 +565,6 @@
       </div>
     </footer>
   </div>
-
-  <!-- 音訊自動解鎖提示 -->
-  <button type="button" id="tvAudioUnlockBar" class="tv-audio-unlock-bar" onclick="unlockTvAudioAndFullscreen()">
-    點擊畫面啟用電視叫號叮咚與語音播報
-  </button>
 
   <!-- 投屏至電視指南彈窗 -->
   <div id="tvCastModal" class="tv-modal-overlay" onclick="if(event.target===this) closeCastGuideModal()">
@@ -604,8 +604,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="../realtime-config.js?v=26.1"></script>
-  <script src="../icons.js?v=26.24"></script>
-  <script src="../i18n.js?v=26.24"></script>
+  <script src="../icons.js?v=26.25"></script>
+  <script src="../i18n.js?v=26.25"></script>
   <script src="./qr.js?v=26.0"></script>
   <script>
     const GAS_URL = (window.MEALFLOW_REALTIME_CONFIG && typeof window.MEALFLOW_REALTIME_CONFIG.resolveApiUrl === 'function')
@@ -643,7 +643,7 @@
         spotlightSub: '請攜帶憑證至櫃檯領取餐點・Please collect at counter',
         emptyPrep: '目前無製作中訂單 / No orders preparing',
         emptyReady: '餐點完成後將立即放大顯示並語音叫號 / Ready numbers appear here',
-        footerMain: '請留意您的取餐號碼，顯示於右側綠區請攜帶手機憑證或收據至櫃檯取餐 | Watch for your number on the right',
+        footerMain: '請留意您的取餐號碼，顯示於右側綠區時，請攜帶手機憑證或收據至櫃檯取餐 | Watch for your number on the right',
         qrTitle: '手機掃碼點餐', qrSub: 'Scan to Order Online',
         synced: 'LIVE 即時同步', syncing: '同步中...', offline: '連線重試中...',
         paused: '暫停營業中', closed: '已打烊（開放預訂）', open: '營業中',
