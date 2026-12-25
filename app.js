@@ -7845,13 +7845,21 @@ function confirmOptionsModal() {
 }
 
 function openCartModal() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  const activeG = (typeof getActiveGroupOrderForStore === 'function' && store) ? getActiveGroupOrderForStore(store.id) : null;
+  if (activeG && !activeG._isMergedCheckout) {
+    if (activeG.isHost && activeG.activeOrderingMemberId && activeG.activeOrderingMemberId !== activeG.myMemberId) {
+      switchActiveGroupOrderingMember(activeG.myMemberId, false);
+    }
+    openGroupOrderModal();
+    return;
+  }
   if (state.cartItems.length === 0) return;
   ensureAudioContextUnlocked(false);
   state.checkoutErrorBannerMsg = '';
   state.cartStep = 1;
   state.cartOpenNoteIdx = -1;
   state.cartShowExtras = false;
-  const store = state.stores.find(s => s.id === state.selectedStoreId);
   // A2：每次開啟購物車時，若店家營業中可立即製作，預設「立即製作 (NOW)」而非預訂
   if (store && store.canOrderNow !== false && store.canPreOrder !== false) {
     state.checkoutTimeMode = 'NOW';
@@ -7868,6 +7876,9 @@ function openCartModal() {
 
 function closeCartModal() {
   document.getElementById('cartModal').classList.remove('open');
+  if (state.groupOrder && state.groupOrder._isMergedCheckout && typeof cancelMergedGroupCheckout === 'function') {
+    cancelMergedGroupCheckout();
+  }
 }
 
 function setCartStep(step) {
@@ -8481,9 +8492,47 @@ function updateCartUI() {
   const viewCartBtn = document.getElementById('viewCartBtn');
   const countEl = document.getElementById('cartItemCountBadge');
   const previewTotalEl = document.getElementById('cartPreviewTotal');
-  if (countEl) countEl.innerText = t(`${totalCount} 份`, totalCount === 1 ? '1 item' : `${totalCount} items`, `${totalCount}点`, `${totalCount}개`);
-  if (previewTotalEl) previewTotalEl.innerText = `NT$ ${finalTotal}`;
-  if (viewCartBtn) viewCartBtn.disabled = totalCount === 0 || isStorePausedCart;
+  const barLabelEl = viewCartBtn ? viewCartBtn.querySelector('.cart-bar-label') : null;
+  const icBar = typeof mfIcon === 'function' ? mfIcon : () => '';
+  const activeG = (typeof getActiveGroupOrderForStore === 'function' && store) ? getActiveGroupOrderForStore(store.id) : null;
+
+  if (activeG && !activeG._isMergedCheckout) {
+    const gStats = getGroupOrderSummaryStats(activeG);
+    const isProxy = Boolean(activeG.isHost && activeG.activeOrderingMemberId && activeG.activeOrderingMemberId !== activeG.myMemberId);
+    if (viewCartBtn) viewCartBtn.classList.add('group-mode');
+    if (isProxy) {
+      const fName = (activeG.members && activeG.members[activeG.activeOrderingMemberId] && activeG.members[activeG.activeOrderingMemberId].name) || '朋友';
+      if (countEl) countEl.innerText = t(`${totalCount} 份`, `${totalCount}`);
+      if (barLabelEl) barLabelEl.innerHTML = `${icBar('check')} ${t(`完成幫「${escapeHtml(fName)}」點餐`, `Done for ${escapeHtml(fName)}`)}`;
+      if (previewTotalEl) previewTotalEl.innerText = `NT$ ${subtotal}`;
+      if (viewCartBtn) viewCartBtn.disabled = false;
+    } else if (!activeG.isHost) {
+      const meRec = activeG.members && activeG.members[activeG.myMemberId];
+      const isReady = Boolean(meRec && meRec.ready);
+      if (countEl) countEl.innerText = t(`${totalCount} 份`, `${totalCount}`);
+      if (barLabelEl) {
+        barLabelEl.innerHTML = isReady
+          ? `${icBar('check')} ${t('已送出給團主・查看團單', 'Ready · View Group')}`
+          : (totalCount > 0
+            ? `${icBar('users')} ${t('點好了・查看並送給團主', 'Review & Send to Host')}`
+            : `${icBar('users')} ${t(`查看揪團 (${gStats.memberCount}人)`, `View Group (${gStats.memberCount})`)}`);
+      }
+      if (previewTotalEl) previewTotalEl.innerText = `NT$ ${subtotal}`;
+      if (viewCartBtn) viewCartBtn.disabled = isStorePausedCart;
+    } else {
+      const gSplit = calcGroupSplitBreakdown(activeG, store);
+      if (countEl) countEl.innerText = t(`${gStats.memberCount}人 · ${gStats.totalItems}份`, `${gStats.memberCount} · ${gStats.totalItems}`);
+      if (barLabelEl) barLabelEl.innerHTML = `${icBar('users')} ${t('查看團單 / 統一結帳', 'Group Cart & Checkout')}`;
+      if (previewTotalEl) previewTotalEl.innerText = `NT$ ${gSplit.netGroupTotal}`;
+      if (viewCartBtn) viewCartBtn.disabled = isStorePausedCart;
+    }
+  } else {
+    if (viewCartBtn) viewCartBtn.classList.remove('group-mode');
+    if (barLabelEl) barLabelEl.innerHTML = `${icBar('cart')} ${t('查看購物車', 'View Cart', 'カートを見る', '장바구니 보기')}`;
+    if (countEl) countEl.innerText = t(`${totalCount} 份`, totalCount === 1 ? '1 item' : `${totalCount} items`, `${totalCount}点`, `${totalCount}개`);
+    if (previewTotalEl) previewTotalEl.innerText = `NT$ ${finalTotal}`;
+    if (viewCartBtn) viewCartBtn.disabled = totalCount === 0 || isStorePausedCart;
+  }
 
   if (totalCount === 0 && document.getElementById('cartModal')?.classList.contains('open')) {
     closeCartModal();
@@ -10436,15 +10485,23 @@ function syncMealFlowRealtimeSubscriptions() {
 }
 
 
-// ==================== 8. 揪團訂餐系統 (Group Ordering — 支援多人即時同步、代點切換、分帳試算、QR 邀約與合併結帳) ====================
+// ==================== 8. 揪團訂餐系統 v2 (Group Ordering — 簡潔流暢、跨手機雲端即時同步、智慧底欄與分帳結帳) ====================
 const GROUP_ORDER_ACTIVE_KEY = 'mealflow_active_group_order_v1';
 const GROUP_ORDER_NICKNAME_KEY = 'mealflow_group_nickname_v1';
 const GROUP_ORDER_ROOM_PREFIX = 'mealflow_group_room_v1_';
 const GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX = 'mealflow_group_split_snap_v1_';
 
-let __mfGroupFirestoreUnsub = null;
 let __mfGroupBroadcastChannel = null;
 let __mfGroupStorageListenerBound = false;
+let __mfGroupCloudPollTimer = null;
+let __mfGroupCloudPollInFlight = false;
+let __mfGroupSyncDebounceTimer = null;
+let __mfGroupPendingMemberSync = null;
+let __mfGroupLastRenderSig = '';
+let __mfGroupEntryTab = 'host'; // 'host' | 'join'
+let __mfGroupPreviewRoom = null;
+let __mfGroupEntryError = '';
+let __mfGroupBusy = false;
 
 function getSavedGroupNickname() {
   try {
@@ -10498,6 +10555,38 @@ function decodeGroupPayloadBase64Url(str) {
   }
 }
 
+function normalizeCartItemsForGroup(items) {
+  return (Array.isArray(items) ? items : []).map(it => {
+    const cleanPrice = Number(it.price ?? it.unitPrice ?? it.basePrice ?? 0) || 0;
+    const cleanBase = it.basePrice !== undefined ? Number(it.basePrice) : cleanPrice;
+    return {
+      id: it.id,
+      category: it.category || '',
+      name: it.baseName || it.name || '',
+      baseName: it.baseName || it.name || '',
+      basePrice: cleanBase,
+      price: cleanPrice,
+      unitPrice: cleanPrice,
+      qty: Math.max(1, Number(it.qty) || 1),
+      selections: (it.selections && typeof it.selections === 'object') ? { ...it.selections } : {},
+      itemNote: String(it.itemNote || '').trim()
+    };
+  });
+}
+
+function computeGroupRoomSignature(g) {
+  if (!g) return '';
+  try {
+    const mSnap = Object.keys(g.members || {}).sort().map(mid => {
+      const m = g.members[mid];
+      return [mid, m.name, Boolean(m.ready), Boolean(m.isHost), (m.items || []).map(it => `${it.id}:${it.qty}:${it.price}:${JSON.stringify(it.selections || {})}:${it.itemNote || ''}`).join('|')];
+    });
+    return JSON.stringify([g.roomCode, g.status, g.title, g.submittedOrderId, g.submittedPickupNumber, g.activeOrderingMemberId, Boolean(state.groupOrderQrOpen), mSnap]);
+  } catch (e) {
+    return String(Date.now());
+  }
+}
+
 function getActiveGroupOrderForStore(storeId) {
   const g = state.groupOrder;
   if (!g || !g.roomCode) return null;
@@ -10508,21 +10597,31 @@ function getActiveGroupOrderForStore(storeId) {
 function getGroupOrderSummaryStats(group) {
   const membersMap = (group && group.members && typeof group.members === 'object') ? group.members : {};
   const memberList = Object.values(membersMap).filter(m => m && m.memberId);
+  // 團主排第一，自己次之，其餘依加入/更新排序
+  memberList.sort((a, b) => {
+    if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
+    if (group && a.memberId === group.myMemberId) return -1;
+    if (group && b.memberId === group.myMemberId) return 1;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
   let totalItems = 0;
   let totalAmount = 0;
   let orderedMemberCount = 0;
+  let readyMemberCount = 0;
   memberList.forEach(m => {
     const items = Array.isArray(m.items) ? m.items : [];
     const qtySum = items.reduce((s, it) => s + Math.max(1, Number(it.qty) || 1), 0);
-    const amtSum = items.reduce((s, it) => s + (Number(it.price) || 0) * Math.max(1, Number(it.qty) || 1), 0);
+    const amtSum = items.reduce((s, it) => s + (Number(it.price ?? it.unitPrice) || 0) * Math.max(1, Number(it.qty) || 1), 0);
     totalItems += qtySum;
     totalAmount += amtSum;
     if (qtySum > 0) orderedMemberCount++;
+    if (m.ready || m.isHost) readyMemberCount++;
   });
   return {
     memberList,
     memberCount: memberList.length,
     orderedMemberCount,
+    readyMemberCount,
     totalItems,
     totalAmount
   };
@@ -10543,7 +10642,7 @@ function calcGroupSplitBreakdown(group, store) {
   let allocatedDiscount = 0;
   const rows = stats.memberList.map((m, idx) => {
     const items = Array.isArray(m.items) ? m.items : [];
-    const sub = items.reduce((s, it) => s + (Number(it.price) || 0) * Math.max(1, Number(it.qty) || 1), 0);
+    const sub = items.reduce((s, it) => s + (Number(it.price ?? it.unitPrice) || 0) * Math.max(1, Number(it.qty) || 1), 0);
     const qty = items.reduce((s, it) => s + Math.max(1, Number(it.qty) || 1), 0);
     let shareDisc = 0;
     if (totalDiscount > 0 && stats.totalAmount > 0 && sub > 0) {
@@ -10557,6 +10656,8 @@ function calcGroupSplitBreakdown(group, store) {
       memberId: m.memberId,
       name: m.name || '團員',
       isHost: Boolean(m.isHost),
+      isProxy: Boolean(m.isProxy),
+      ready: Boolean(m.ready),
       items,
       qty,
       subtotal: sub,
@@ -10580,41 +10681,32 @@ function persistGroupOrderState(broadcast = true) {
       localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY);
       return;
     }
-    localStorage.setItem(GROUP_ORDER_ACTIVE_KEY, JSON.stringify({
-      roomCode: g.roomCode,
-      storeId: g.storeId,
-      storeName: g.storeName,
-      title: g.title,
-      myMemberId: g.myMemberId,
-      activeOrderingMemberId: g.activeOrderingMemberId || g.myMemberId,
-      myNickname: g.myNickname,
-      isHost: Boolean(g.isHost),
-      syncMode: g.syncMode || 'LINK_SYNC',
-      status: g.status || 'OPEN',
-      members: g.members || {},
-      updatedAt: Date.now()
-    }));
-    localStorage.setItem(GROUP_ORDER_ROOM_PREFIX + g.roomCode, JSON.stringify({
+    const payload = {
       roomCode: g.roomCode,
       storeId: g.storeId,
       storeName: g.storeName,
       title: g.title || '',
       hostMemberId: g.hostMemberId || (g.isHost ? g.myMemberId : ''),
+      myMemberId: g.myMemberId,
+      activeOrderingMemberId: g.activeOrderingMemberId || g.myMemberId,
+      myNickname: g.myNickname,
+      isHost: Boolean(g.isHost),
+      syncMode: g.syncMode || 'CLOUD_LIVE',
       status: g.status || 'OPEN',
       submittedOrderId: g.submittedOrderId || '',
       submittedPickupNumber: g.submittedPickupNumber || '',
       members: g.members || {},
       updatedAt: Date.now()
-    }));
+    };
+    localStorage.setItem(GROUP_ORDER_ACTIVE_KEY, JSON.stringify(payload));
+    localStorage.setItem(GROUP_ORDER_ROOM_PREFIX + g.roomCode, JSON.stringify(payload));
   } catch (e) {}
 
   if (broadcast && g) {
     try {
       if (!__mfGroupBroadcastChannel && typeof BroadcastChannel !== 'undefined') {
         __mfGroupBroadcastChannel = new BroadcastChannel('mealflow_group_orders_v1');
-        __mfGroupBroadcastChannel.onmessage = (evt) => {
-          handleIncomingGroupSyncPayload(evt && evt.data);
-        };
+        __mfGroupBroadcastChannel.onmessage = (evt) => handleIncomingGroupSyncPayload(evt && evt.data);
       }
       if (__mfGroupBroadcastChannel) {
         __mfGroupBroadcastChannel.postMessage({
@@ -10642,43 +10734,82 @@ function handleIncomingGroupSyncPayload(msg) {
   if (!msg || msg.type !== 'GROUP_ROOM_SYNC' || !msg.room) return;
   const g = state.groupOrder;
   if (!g || g.roomCode !== msg.roomCode) return;
-  mergeRemoteGroupRoomDoc(msg.room);
+  mergeRemoteGroupRoomDoc(msg.room, false);
 }
 
-function mergeRemoteGroupRoomDoc(remote) {
+function mergeRemoteGroupRoomDoc(remote, isAuthoritativeServer = true) {
   const g = state.groupOrder;
   if (!g || !remote || String(remote.roomCode || '').toUpperCase() !== g.roomCode) return;
+
+  const prevSig = computeGroupRoomSignature(g);
+  const prevStatus = g.status;
+
   if (remote.title !== undefined) g.title = remote.title;
   if (remote.hostMemberId) g.hostMemberId = remote.hostMemberId;
   if (remote.status) g.status = remote.status;
   if (remote.submittedOrderId) g.submittedOrderId = remote.submittedOrderId;
   if (remote.submittedPickupNumber) g.submittedPickupNumber = remote.submittedPickupNumber;
+
   if (remote.members && typeof remote.members === 'object') {
-    const mergedMembers = { ...(g.members || {}) };
+    const activeLocalMid = (g.isHost && g.activeOrderingMemberId) ? g.activeOrderingMemberId : g.myMemberId;
+    const hasUnsyncedLocalEdit = Boolean(__mfGroupSyncDebounceTimer && __mfGroupPendingMemberSync);
+    const nextMembers = {};
+
+    // 以伺服器回傳為單一權威來源（完全消除兩支手機時鐘誤差造成看不到對方餐點的 Bug！）
     Object.entries(remote.members).forEach(([mid, mObj]) => {
       if (!mObj || !mObj.memberId) return;
-      const localM = mergedMembers[mid];
-      if (!localM || Number(mObj.updatedAt || 0) >= Number(localM.updatedAt || 0)) {
-        mergedMembers[mid] = mObj;
+      if (isAuthoritativeServer) {
+        if (hasUnsyncedLocalEdit && mid === activeLocalMid && g.members && g.members[mid]) {
+          nextMembers[mid] = g.members[mid];
+        } else {
+          nextMembers[mid] = {
+            ...mObj,
+            items: normalizeCartItemsForGroup(mObj.items)
+          };
+        }
+      } else {
+        const localM = g.members && g.members[mid];
+        if (!localM || Number(mObj.updatedAt || 0) >= Number(localM.updatedAt || 0)) {
+          nextMembers[mid] = { ...mObj, items: normalizeCartItemsForGroup(mObj.items) };
+        } else {
+          nextMembers[mid] = localM;
+        }
       }
     });
-    // 若團主移除了某位成員，依遠端為準（遠端比本地新）
-    if (Number(remote.updatedAt || 0) > Number(g.updatedAt || 0)) {
-      Object.keys(mergedMembers).forEach(mid => {
-        if (!remote.members[mid] && mid !== g.myMemberId) {
-          delete mergedMembers[mid];
-        }
-      });
+
+    // 若本地有剛建立還未寫回雲端的自己或代點成員，暫時保留避免閃失
+    if (hasUnsyncedLocalEdit && activeLocalMid && g.members && g.members[activeLocalMid] && !nextMembers[activeLocalMid]) {
+      nextMembers[activeLocalMid] = g.members[activeLocalMid];
     }
-    g.members = mergedMembers;
+
+    // 若團員已被團主移除
+    if (isAuthoritativeServer && !g.isHost && !hasUnsyncedLocalEdit && !remote.members[g.myMemberId] && g.status !== 'SUBMITTED') {
+      stopGroupOrderSync();
+      state.groupOrder = null;
+      try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
+      closeGroupOrderModal();
+      refreshGroupOrderUiElements(true);
+      updateCartUI();
+      showToast(t('你已被移出此揪團', 'You were removed from this group order'));
+      return;
+    }
+
+    g.members = nextMembers;
   }
+
   g.updatedAt = Math.max(Number(g.updatedAt || 0), Number(remote.updatedAt || 0));
   persistGroupOrderState(false);
-  refreshGroupOrderUiElements();
-}
 
-let __mfGroupCloudPollTimer = null;
-let __mfGroupCloudPollInFlight = false;
+  const nextSig = computeGroupRoomSignature(g);
+  if (nextSig !== prevSig) {
+    refreshGroupOrderUiElements(false);
+    // 同步底部購物車條數字（不觸發二次上傳）
+    refreshGroupFloatingBarSummaryOnly();
+    if (!g.isHost && prevStatus !== 'SUBMITTED' && g.status === 'SUBMITTED') {
+      showToast(t(`團主已送出本團訂單！取餐號 #${g.submittedPickupNumber || ''}`, `Order placed! Pickup #${g.submittedPickupNumber || ''}`));
+    }
+  }
+}
 
 async function postGroupOrderApi(action, payload = {}) {
   if (typeof GAS_URL !== 'string' || !GAS_URL) return null;
@@ -10745,15 +10876,12 @@ async function pushGroupRoomToFirestore(roomObj, options = {}) {
     if (data && data.success) {
       if (state.groupOrder && state.groupOrder.roomCode === roomObj.roomCode) {
         state.groupOrder.syncMode = 'CLOUD_LIVE';
-        if (data.room) mergeRemoteGroupRoomDoc(data.room);
+        if (data.room) mergeRemoteGroupRoomDoc(data.room, true);
       }
       return true;
     }
     return false;
   } catch (err) {
-    if (state.groupOrder && state.groupOrder.roomCode === roomObj.roomCode && state.groupOrder.syncMode !== 'CLOUD_LIVE') {
-      state.groupOrder.syncMode = 'LINK_SYNC';
-    }
     return false;
   }
 }
@@ -10767,12 +10895,13 @@ async function pushMyMemberItemsToFirestore(group, memberObj) {
       memberId: memberObj.memberId,
       name: memberObj.name || group.myNickname || '團員',
       isProxy: Boolean(memberObj.isProxy),
-      items: Array.isArray(memberObj.items) ? memberObj.items : []
+      ready: Boolean(memberObj.ready),
+      items: normalizeCartItemsForGroup(memberObj.items)
     });
     if (data && data.success) {
       if (state.groupOrder && state.groupOrder.roomCode === group.roomCode) {
         state.groupOrder.syncMode = 'CLOUD_LIVE';
-        if (data.room) mergeRemoteGroupRoomDoc(data.room);
+        if (data.room) mergeRemoteGroupRoomDoc(data.room, true);
       }
       return true;
     }
@@ -10781,20 +10910,32 @@ async function pushMyMemberItemsToFirestore(group, memberObj) {
     }
     return false;
   } catch (err) {
-    if (group.syncMode !== 'CLOUD_LIVE') group.syncMode = 'LINK_SYNC';
     return false;
   }
 }
 
-function stopGroupOrderSync() {
-  if (__mfGroupFirestoreUnsub) {
-    try { __mfGroupFirestoreUnsub(); } catch (e) {}
-    __mfGroupFirestoreUnsub = null;
+async function flushGroupCartSyncNow() {
+  if (__mfGroupSyncDebounceTimer) {
+    clearTimeout(__mfGroupSyncDebounceTimer);
+    __mfGroupSyncDebounceTimer = null;
   }
+  const pending = __mfGroupPendingMemberSync;
+  __mfGroupPendingMemberSync = null;
+  if (pending && pending.group && pending.member) {
+    await pushMyMemberItemsToFirestore(pending.group, pending.member);
+  }
+}
+
+function stopGroupOrderSync() {
   if (__mfGroupCloudPollTimer) {
     clearInterval(__mfGroupCloudPollTimer);
     __mfGroupCloudPollTimer = null;
   }
+  if (__mfGroupSyncDebounceTimer) {
+    clearTimeout(__mfGroupSyncDebounceTimer);
+    __mfGroupSyncDebounceTimer = null;
+  }
+  __mfGroupPendingMemberSync = null;
   __mfGroupCloudPollInFlight = false;
 }
 
@@ -10817,8 +10958,7 @@ function startGroupOrderSync(roomCode) {
       const g = state.groupOrder;
       if (g && evt.key === GROUP_ORDER_ROOM_PREFIX + g.roomCode) {
         try {
-          const parsed = JSON.parse(evt.newValue);
-          mergeRemoteGroupRoomDoc(parsed);
+          mergeRemoteGroupRoomDoc(JSON.parse(evt.newValue), false);
         } catch (e) {}
       }
     });
@@ -10835,18 +10975,30 @@ function startGroupOrderSync(roomCode) {
     __mfGroupCloudPollInFlight = true;
     try {
       const remote = await fetchGroupOrderRoomFromCloud(cleanCode);
-      if (remote && !remote.__notFound) {
+      if (remote && remote.__notFound) {
+        // 團主已解散房間
+        if (!g.isHost && g.status !== 'SUBMITTED') {
+          stopGroupOrderSync();
+          state.groupOrder = null;
+          try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
+          closeGroupOrderModal();
+          refreshGroupOrderUiElements(true);
+          updateCartUI();
+          showToast(t('團主已解散此揪團，您的餐點仍保留在購物車內', 'Host dissolved this group. Your items stay in your cart.'));
+        }
+        return;
+      }
+      if (remote) {
         if (state.groupOrder && state.groupOrder.roomCode === cleanCode) {
           state.groupOrder.syncMode = 'CLOUD_LIVE';
         }
-        mergeRemoteGroupRoomDoc(remote);
+        mergeRemoteGroupRoomDoc(remote, true);
       }
     } finally {
       __mfGroupCloudPollInFlight = false;
     }
   };
 
-  // 立即拉取一次雲端最新揪團狀態，並每 4.5 秒輕量輪詢跨裝置同步
   pollOnce();
   __mfGroupCloudPollTimer = setInterval(pollOnce, 4500);
 }
@@ -10861,31 +11013,67 @@ function syncMyCartToActiveGroupOrder() {
     ? g.activeOrderingMemberId
     : g.myMemberId;
   if (!g.members) g.members = {};
-  const existing = g.members[targetMid] || {
+
+  const clonedItems = normalizeCartItemsForGroup(state.cartItems);
+  const newHash = `${targetMid}::${JSON.stringify(clonedItems)}`;
+  if (g._lastCartSyncHash === newHash) return; // 餐點未變動時絕不重複呼叫 API 或重繪 DOM！
+  g._lastCartSyncHash = newHash;
+
+  const prev = g.members[targetMid] || {};
+  const updatedMember = {
     memberId: targetMid,
-    name: g.myNickname || (g.isHost ? '團主' : '團員'),
-    isHost: targetMid === g.myMemberId && Boolean(g.isHost),
-    items: []
+    name: prev.name || g.myNickname || (g.isHost ? '團主' : '團員'),
+    isHost: targetMid === g.hostMemberId || (targetMid === g.myMemberId && Boolean(g.isHost)),
+    isProxy: Boolean(prev.isProxy),
+    ready: clonedItems.length === 0 ? false : Boolean(prev.ready),
+    items: clonedItems,
+    updatedAt: Date.now()
   };
-  const clonedItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
-    id: it.id,
-    category: it.category || '',
-    name: it.baseName || it.name,
-    baseName: it.baseName || it.name,
-    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
-    price: Number(it.price) || 0,
-    qty: Math.max(1, Number(it.qty) || 1),
-    selections: it.selections ? { ...it.selections } : {},
-    itemNote: String(it.itemNote || '').trim()
-  }));
-  existing.items = clonedItems;
-  existing.updatedAt = Date.now();
-  g.members[targetMid] = existing;
+  g.members[targetMid] = updatedMember;
   g.updatedAt = Date.now();
 
   persistGroupOrderState(true);
-  pushMyMemberItemsToFirestore(g, existing);
-  refreshGroupOrderUiElements();
+  refreshGroupOrderUiElements(false);
+
+  // 450ms 防抖推送至 Cloudflare，連續點擊 +/- 不會打爆伺服器
+  __mfGroupPendingMemberSync = { group: g, member: updatedMember };
+  if (__mfGroupSyncDebounceTimer) clearTimeout(__mfGroupSyncDebounceTimer);
+  __mfGroupSyncDebounceTimer = setTimeout(() => {
+    flushGroupCartSyncNow();
+  }, 450);
+}
+
+function refreshGroupFloatingBarSummaryOnly() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  const activeG = store ? getActiveGroupOrderForStore(store.id) : null;
+  if (!activeG || activeG._isMergedCheckout) return;
+  const viewCartBtn = document.getElementById('viewCartBtn');
+  const countEl = document.getElementById('cartItemCountBadge');
+  const previewTotalEl = document.getElementById('cartPreviewTotal');
+  const barLabelEl = viewCartBtn ? viewCartBtn.querySelector('.cart-bar-label') : null;
+  if (!viewCartBtn) return;
+  const icBar = typeof mfIcon === 'function' ? mfIcon : () => '';
+  const gStats = getGroupOrderSummaryStats(activeG);
+  const isProxy = Boolean(activeG.isHost && activeG.activeOrderingMemberId && activeG.activeOrderingMemberId !== activeG.myMemberId);
+  if (isProxy) return;
+  if (activeG.isHost) {
+    const gSplit = calcGroupSplitBreakdown(activeG, store);
+    if (countEl) countEl.innerText = t(`${gStats.memberCount}人 · ${gStats.totalItems}份`, `${gStats.memberCount} · ${gStats.totalItems}`);
+    if (barLabelEl) barLabelEl.innerHTML = `${icBar('users')} ${t('查看團單 / 統一結帳', 'Group Cart & Checkout')}`;
+    if (previewTotalEl) previewTotalEl.innerText = `NT$ ${gSplit.netGroupTotal}`;
+  } else {
+    const meRec = activeG.members && activeG.members[activeG.myMemberId];
+    const myItems = (meRec && Array.isArray(meRec.items)) ? meRec.items : [];
+    const myQty = myItems.reduce((s, it) => s + (Number(it.qty) || 1), 0);
+    const myAmt = myItems.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 1), 0);
+    if (countEl) countEl.innerText = t(`${myQty} 份`, `${myQty}`);
+    if (previewTotalEl) previewTotalEl.innerText = `NT$ ${myAmt}`;
+    if (barLabelEl) {
+      barLabelEl.innerHTML = (meRec && meRec.ready)
+        ? `${icBar('check')} ${t('已送出給團主・查看團單', 'Ready · View Group')}`
+        : (myQty > 0 ? `${icBar('users')} ${t('點好了・查看並送給團主', 'Review & Send to Host')}` : `${icBar('users')} ${t(`查看揪團 (${gStats.memberCount}人)`, `View Group (${gStats.memberCount})`)}`);
+    }
+  }
 }
 
 function renderInStoreGroupToggleBtnHtml(store) {
@@ -10895,7 +11083,7 @@ function renderInStoreGroupToggleBtnHtml(store) {
     const stats = getGroupOrderSummaryStats(g);
     return `
       <button type="button" id="inStoreGroupToggleBtn" class="in-store-group-btn active" onclick="openGroupOrderModal()">
-        ${ic('users')} <span>${t(`揪團中 · ${stats.memberCount}人 · $${stats.totalAmount}`, `Group · ${stats.memberCount} · $${stats.totalAmount}`)}</span>
+        ${ic('users')} <span>${t(`揪團中 · ${stats.memberCount}人`, `Group · ${stats.memberCount}`)}</span>
       </button>
     `;
   }
@@ -10916,47 +11104,69 @@ function renderGroupOrderActiveStripHtml(store) {
   const activeMemberName = (g.members && g.members[activeMid] && g.members[activeMid].name) || g.myNickname || '我';
   const isProxyOrdering = g.isHost && activeMid !== g.myMemberId;
 
-  return `
-    <div class="group-order-active-strip">
-      <div class="group-order-strip-info">
-        <div class="group-order-strip-title">
-          <span>${t('揪團訂餐進行中', 'Group Order Active')}</span>
-          <span class="group-order-code-pill">${escapeHtml(g.roomCode)}</span>
-          <span class="group-order-role-pill ${g.isHost ? 'host' : ''}">${g.isHost ? t('團主', 'Host') : t('團員', 'Member')}：${escapeHtml(g.myNickname || '')}</span>
-          ${g.status === 'LOCKED' ? `<span class="group-order-role-pill" style="background:#FEE2E2; color:#B91C1C;">${t('已鎖單', 'Locked')}</span>` : ''}
+  if (isProxyOrdering) {
+    return `
+      <div class="group-order-active-strip proxy-mode">
+        <div class="group-strip-left" style="color:#92400E;">
+          <span>${t(`正在幫「${escapeHtml(activeMemberName)}」點餐`, `Ordering for "${escapeHtml(activeMemberName)}"`)}</span>
         </div>
-        <div class="group-order-strip-meta">
-          ${isProxyOrdering
-            ? `<strong style="color:#7C3AED;">${t(`目前正在幫「${escapeHtml(activeMemberName)}」代點餐點`, `Ordering for "${escapeHtml(activeMemberName)}"`)}</strong> · `
-            : ''}
-          ${t(`共 ${stats.memberCount} 人（${stats.totalItems} 份）· 全團累計`, `${stats.memberCount} members (${stats.totalItems} items) · Total`)} <strong>NT$ ${stats.totalAmount}</strong>
+        <div class="group-strip-right">
+          <button type="button" class="group-mini-btn primary" onclick="switchActiveGroupOrderingMember(${escapeJsAttr(g.myMemberId)}, false); openGroupOrderModal();">${t('完成代點', 'Done')}</button>
         </div>
       </div>
-      <div class="group-order-strip-actions">
-        <button type="button" class="group-strip-btn" onclick="copyGroupInviteLink()">${t('複製邀請連結', 'Invite Link')}</button>
-        <button type="button" class="group-strip-btn primary" onclick="openGroupOrderModal()">
-          ${g.isHost ? t('全團明細 / 收單結帳', 'Manage & Checkout') : t('查看團單 / 回傳', 'View Group')}
-        </button>
+    `;
+  }
+
+  if (g.status === 'LOCKED') {
+    return `
+      <div class="group-order-active-strip locked-mode">
+        <div class="group-strip-left" style="color:#991B1B;">
+          <span class="group-strip-code">${escapeHtml(g.roomCode)}</span>
+          <span>${t('已鎖單・團主結帳中', 'Locked for checkout')}</span>
+        </div>
+        <div class="group-strip-right">
+          <button type="button" class="group-mini-btn" onclick="openGroupOrderModal()">${t('查看團單', 'View')}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="group-order-active-strip">
+      <div class="group-strip-left">
+        <span class="group-strip-dot"></span>
+        <span class="group-strip-code">${escapeHtml(g.roomCode)}</span>
+        <span>${t(`${stats.memberCount} 人・${stats.totalItems} 份・NT$ ${stats.totalAmount}`, `${stats.memberCount} ppl · ${stats.totalItems} · NT$ ${stats.totalAmount}`)}</span>
+      </div>
+      <div class="group-strip-right">
+        <button type="button" class="group-mini-btn" onclick="copyGroupInviteLink()">${t('邀請', 'Invite')}</button>
+        <button type="button" class="group-mini-btn primary" onclick="openGroupOrderModal()">${t('看團單', 'Group')}</button>
       </div>
     </div>
   `;
 }
 
-function refreshGroupOrderUiElements() {
+function refreshGroupOrderUiElements(forceModalRender = false) {
   const store = state.stores.find(s => s.id === state.selectedStoreId);
-  if (!store) return;
-  const stripMount = document.getElementById('groupOrderActiveStripMount');
-  if (stripMount) {
-    stripMount.innerHTML = renderGroupOrderActiveStripHtml(store);
-  }
-  const toggleBtn = document.getElementById('inStoreGroupToggleBtn');
-  if (toggleBtn) {
-    const wrap = document.createElement('div');
-    wrap.innerHTML = renderInStoreGroupToggleBtnHtml(store).trim();
-    if (wrap.firstElementChild) toggleBtn.replaceWith(wrap.firstElementChild);
+  if (store) {
+    const stripMount = document.getElementById('groupOrderActiveStripMount');
+    if (stripMount) {
+      stripMount.innerHTML = renderGroupOrderActiveStripHtml(store);
+    }
+    const toggleBtn = document.getElementById('inStoreGroupToggleBtn');
+    if (toggleBtn) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = renderInStoreGroupToggleBtnHtml(store).trim();
+      if (wrap.firstElementChild) toggleBtn.replaceWith(wrap.firstElementChild);
+    }
   }
   const modal = document.getElementById('groupOrderModal');
   if (modal && modal.classList.contains('open')) {
+    // 若使用者正在輸入框打字，避免輪詢重繪把游標焦點洗掉！
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!forceModalRender && activeEl && modal.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA')) {
+      return;
+    }
     renderGroupOrderModal();
   }
 }
@@ -10964,32 +11174,56 @@ function refreshGroupOrderUiElements() {
 function ensureGroupOrderModalMounted() {
   if (document.getElementById('groupOrderModal')) return;
   document.body.insertAdjacentHTML('beforeend', `
-    <div id="groupOrderModal" class="modal-overlay" style="z-index:1350;" onclick="if(event.target===this) closeGroupOrderModal()">
+    <div id="groupOrderModal" class="modal-overlay bottom-sheet" style="z-index:1350;" onclick="if(event.target===this) closeGroupOrderModal()">
       <div class="modal-card group-modal-card">
+        <div class="group-sheet-handle"></div>
         <div class="group-modal-header">
-          <div>
-            <div style="font-size:0.72rem; font-weight:800; opacity:0.86;">MealFlow Group Ordering</div>
-            <h3 id="groupOrderModalTitle" style="font-size:1.12rem; font-weight:950; margin-top:2px;">揪團訂餐</h3>
+          <div class="group-modal-title-wrap">
+            <h3 id="groupOrderModalTitle" style="font-size:1.08rem; font-weight:950; margin:0;">揪團訂餐</h3>
+            <div id="groupOrderModalSub" class="group-modal-sub"></div>
           </div>
-          <button type="button" onclick="closeGroupOrderModal()" style="border:none; background:rgba(255,255,255,0.2); color:#FFFFFF; width:34px; height:34px; border-radius:50%; font-size:1.05rem; font-weight:900; cursor:pointer;" aria-label="關閉">✕</button>
+          <button type="button" class="cart-close-btn" onclick="closeGroupOrderModal()" aria-label="關閉">✕</button>
         </div>
         <div id="groupOrderModalBody" class="group-modal-body"></div>
+        <div id="groupOrderModalFooter" class="group-modal-footer"></div>
       </div>
     </div>
   `);
 }
 
-function openGroupOrderModal() {
+function setGroupEntryTab(tab) {
+  __mfGroupEntryTab = tab === 'join' ? 'join' : 'host';
+  __mfGroupEntryError = '';
+  renderGroupOrderModal();
+}
+
+async function openGroupOrderModal(preferredTab = '') {
   const visibleStores = (typeof getVisibleStoresForStudents === 'function')
     ? getVisibleStoresForStudents()
     : (Array.isArray(state.stores) ? state.stores : []);
-  if (!state.selectedStoreId && visibleStores.length === 0) {
+  if (!state.selectedStoreId && visibleStores.length === 0 && !state.pendingGroupJoinCode) {
     showToast(t('餐廳資料載入中，請稍候再試', 'Loading stores, please try again shortly'));
     return;
+  }
+  __mfGroupEntryError = '';
+  if (preferredTab === 'join' || (!state.groupOrder && state.pendingGroupJoinCode)) {
+    __mfGroupEntryTab = 'join';
+  } else if (preferredTab === 'host') {
+    __mfGroupEntryTab = 'host';
   }
   ensureGroupOrderModalMounted();
   renderGroupOrderModal();
   document.getElementById('groupOrderModal')?.classList.add('open');
+
+  // 若透過邀請連結進來 (?group=MFG-XXXX)，立即預查房間資訊顯示歡迎卡片
+  if (!state.groupOrder && state.pendingGroupJoinCode) {
+    const code = state.pendingGroupJoinCode;
+    const room = await fetchGroupOrderRoomFromCloud(code);
+    if (room && !room.__notFound) {
+      __mfGroupPreviewRoom = room;
+      renderGroupOrderModal();
+    }
+  }
 }
 
 function closeGroupOrderModal() {
@@ -11028,253 +11262,375 @@ function getMyGroupReturnUrl(group) {
   return `${window.location.origin}${getOrderPageUrl(`store=${encodeURIComponent(g.storeId)}&group=${encodeURIComponent(g.roomCode)}&gadd=${encodeURIComponent(payload)}`)}`;
 }
 
+function adjustGroupItemQty(memberId, itemIdx, delta) {
+  const g = state.groupOrder;
+  if (!g || !g.members || !g.members[memberId]) return;
+  if (g.status === 'SUBMITTED') return;
+  if (g.status === 'LOCKED' && !g.isHost) {
+    showToast(t('團主已鎖單，如需修改請先通知團主', 'Group is locked by Host'));
+    return;
+  }
+  if (!g.isHost && memberId !== g.myMemberId) return;
+
+  const targetMember = g.members[memberId];
+  const items = Array.isArray(targetMember.items) ? targetMember.items : [];
+  if (itemIdx < 0 || itemIdx >= items.length) return;
+
+  const nextQty = (Number(items[itemIdx].qty) || 1) + delta;
+  if (nextQty <= 0) {
+    items.splice(itemIdx, 1);
+  } else {
+    items[itemIdx].qty = Math.min(30, nextQty);
+  }
+  targetMember.items = items;
+  if (items.length === 0) targetMember.ready = false;
+  targetMember.updatedAt = Date.now();
+
+  // 若調整的剛好是目前購物車對應對象，同步更新 state.cartItems
+  const activeMid = (g.isHost && g.activeOrderingMemberId) ? g.activeOrderingMemberId : g.myMemberId;
+  if (memberId === activeMid) {
+    state.cartItems = JSON.parse(JSON.stringify(items));
+    if (!state.cartByStoreMap) state.cartByStoreMap = {};
+    state.cartByStoreMap[g.storeId] = state.cartItems;
+    g._lastCartSyncHash = `${memberId}::${JSON.stringify(normalizeCartItemsForGroup(items))}`;
+    saveStudentCartDraft();
+    if (state.routeMode === 'order' && state.selectedStoreId) patchInStoreMenuCardBadges();
+  }
+
+  g.updatedAt = Date.now();
+  persistGroupOrderState(true);
+  refreshGroupOrderUiElements(true);
+  refreshGroupFloatingBarSummaryOnly();
+
+  __mfGroupPendingMemberSync = { group: g, member: targetMember };
+  if (__mfGroupSyncDebounceTimer) clearTimeout(__mfGroupSyncDebounceTimer);
+  __mfGroupSyncDebounceTimer = setTimeout(() => flushGroupCartSyncNow(), 350);
+}
+
+async function toggleMyGroupReadyState() {
+  const g = state.groupOrder;
+  if (!g || g.isHost || !g.members || !g.members[g.myMemberId]) return;
+  if (g.status === 'LOCKED' || g.status === 'SUBMITTED') return;
+
+  const me = g.members[g.myMemberId];
+  const qty = (me.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0);
+  if (!me.ready && qty === 0) {
+    closeGroupOrderModal();
+    showToast(t('請先從菜單挑選你的餐點！', 'Pick your meals from the menu first!'));
+    return;
+  }
+
+  me.ready = !me.ready;
+  me.updatedAt = Date.now();
+  g.updatedAt = Date.now();
+  persistGroupOrderState(true);
+  refreshGroupOrderUiElements(true);
+  refreshGroupFloatingBarSummaryOnly();
+  await pushMyMemberItemsToFirestore(g, me);
+
+  if (me.ready) {
+    showToast(t('已通知團主你選好了！等待團主統一結帳', 'Marked as Ready! Waiting for Host to checkout.'));
+  } else {
+    closeGroupOrderModal();
+    showToast(t('已切換回修改模式，可以繼續挑餐', 'You can now edit your items on the menu'));
+  }
+}
+
 function renderGroupOrderModal() {
   const body = document.getElementById('groupOrderModalBody');
+  const footer = document.getElementById('groupOrderModalFooter');
   const titleEl = document.getElementById('groupOrderModalTitle');
+  const subEl = document.getElementById('groupOrderModalSub');
   if (!body) return;
+
   const visibleStores = (typeof getVisibleStoresForStudents === 'function')
     ? getVisibleStoresForStudents()
     : (Array.isArray(state.stores) ? state.stores : []);
   const store = state.stores.find(s => s.id === state.selectedStoreId)
     || (state.groupOrder && state.stores.find(s => s.id === state.groupOrder.storeId))
     || null;
-
   const g = store ? getActiveGroupOrderForStore(store.id) : (state.groupOrder || null);
   const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
 
+  // ===== 狀態 A：尚未建立或加入揪團（極簡 2-Tab 介面） =====
   if (!g) {
-    if (titleEl) titleEl.innerText = store ? `${t('揪團訂餐', 'Group Ordering')} · ${trTerm(store.name)}` : t('揪團訂餐', 'Group Ordering');
+    if (titleEl) titleEl.innerText = t('揪團一起訂', 'Group Order');
+    if (subEl) subEl.innerText = store ? trTerm(store.name) : t('大家各點各的，自動算分帳、一鍵結帳', 'Order together, auto-split & checkout in one go');
+
     const defaultNick = getSavedGroupNickname();
     const prefillCode = state.pendingGroupJoinCode || '';
+    const isJoinTab = __mfGroupEntryTab === 'join';
     const existingCartQty = store ? (state.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0) : 0;
-    const storePickerHtml = !store
-      ? `<div>
-           <label class="field-label">${t('選擇揪團餐廳 *', 'Select Store *')}</label>
-           <select id="groupHostStoreSelect" class="select-input">
-             ${(visibleStores.length > 0 ? visibleStores : state.stores).map(st => `<option value="${escapeHtml(st.id)}">${escapeHtml(trTerm(st.name))} (${escapeHtml(st.campus || '')})</option>`).join('')}
-           </select>
-         </div>`
-      : '';
 
-    body.innerHTML = `
-      <div class="group-entry-grid">
-        <div class="group-entry-card host-card">
-          <div class="group-entry-title">${ic('users')} ${t('我是團主・開一個新揪團', 'Start a New Group Order (Host)')}</div>
-          <div class="group-entry-desc">
-            ${t('開團後可分享連結或 QR Code 給同學／同事各自點餐，支援即時同步、幫旁邊朋友代點、自動分帳試算，最後由團主一鍵合併結帳（廚房出單自動標記每個人的名字！）。', 'Create a room, share invite link or QR, auto-split totals, and merge all orders into one checkout with name tags on every dish.')}
-          </div>
+    let tabBodyHtml = '';
+    let footerHtml = '';
+
+    if (!isJoinTab) {
+      const storeOptions = (visibleStores.length > 0 ? visibleStores : state.stores);
+      const storePickerHtml = !store
+        ? `<div>
+             <label class="field-label">${t('選擇餐廳', 'Store')}</label>
+             <select id="groupHostStoreSelect" class="select-input">
+               ${storeOptions.map(st => `<option value="${escapeHtml(st.id)}">${escapeHtml(trTerm(st.name))}${st.campus ? `（${escapeHtml(st.campus)}）` : ''}</option>`).join('')}
+             </select>
+           </div>`
+        : '';
+
+      tabBodyHtml = `
+        <div class="group-form-stack">
           ${storePickerHtml}
           <div>
-            <label class="field-label">${t('團主暱稱 *', 'Your Nickname *')}</label>
-            <input type="text" id="groupHostNickInput" maxlength="16" class="select-input" placeholder="${t('例如：阿明、班代', 'e.g. Alex')}" value="${escapeHtml(defaultNick || '團主')}">
+            <label class="field-label">${t('你的名字', 'Your Name')}</label>
+            <input type="text" id="groupHostNickInput" maxlength="16" class="select-input" placeholder="${t('例：阿明（會印在廚房標籤上）', 'e.g. Alex')}" value="${escapeHtml(defaultNick)}">
           </div>
           <div>
-            <label class="field-label">${t('揪團名稱 / 備註（選填）', 'Group Title / Note (Optional)')}</label>
-            <input type="text" id="groupTitleInput" maxlength="30" class="select-input" placeholder="${t('例如：中午 12:15 準時收單', 'e.g. Lunch order, closes 12:15')}">
+            <label class="field-label">${t('團名或截止時間（選填）', 'Title / Cutoff (Optional)')}</label>
+            <input type="text" id="groupTitleInput" maxlength="30" class="select-input" placeholder="${t('例：12:15 準時收單', 'e.g. Lunch order, closes 12:15')}">
           </div>
-          ${existingCartQty > 0 ? `<div style="font-size:0.74rem; color:#5B21B6; font-weight:800;">✓ ${t(`您購物車目前的 ${existingCartQty} 份餐點將自動歸入團主餐點`, `Your current ${existingCartQty} cart item(s) will be added under Host`)}</div>` : ''}
-          <button type="button" class="btn-tip-action" style="background:linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%); padding:11px; font-size:0.94rem;" onclick="createNewGroupOrder()">
-            ${t('立即開團並取得邀請連結', 'Create Group & Get Invite Link')}
-          </button>
+          ${existingCartQty > 0 ? `<div style="font-size:0.78rem; color:#C2410C; font-weight:800; background:#FFF7ED; padding:8px 10px; border-radius:10px;">✓ ${t(`購物車原有的 ${existingCartQty} 份餐點會自動放進你的名下`, `Your ${existingCartQty} cart item(s) will be included under your name`)}</div>` : ''}
+          ${__mfGroupEntryError ? `<div class="group-inline-error">${escapeHtml(__mfGroupEntryError)}</div>` : ''}
         </div>
+      `;
+      footerHtml = `
+        <button type="button" class="group-cta-primary" ${__mfGroupBusy ? 'disabled' : ''} onclick="createNewGroupOrder()">
+          ${__mfGroupBusy ? t('建立中...', 'Creating...') : t('建立揪團並取得邀請連結', 'Create Group Order')}
+        </button>
+      `;
+    } else {
+      const preview = __mfGroupPreviewRoom && (!prefillCode || __mfGroupPreviewRoom.roomCode === prefillCode) ? __mfGroupPreviewRoom : null;
+      const welcomeHtml = preview
+        ? `<div class="group-welcome-banner">
+             <div style="font-size:0.92rem; font-weight:950; color:#9A3412;">${escapeHtml(preview.hostName || '團主')} 邀請你一起點「${escapeHtml(preview.storeName || '')}」</div>
+             <div style="font-size:0.76rem; color:#C2410C; font-weight:750;">${preview.title ? `${escapeHtml(preview.title)} · ` : ''}${t(`目前已有 ${preview.memberCount || 1} 人在團內`, `${preview.memberCount || 1} member(s) in group`)}</div>
+           </div>`
+        : '';
 
-        <div class="group-entry-card">
-          <div class="group-entry-title">${ic('share')} ${t('我是團員・加入朋友的揪團', 'Join an Existing Group')}</div>
-          <div class="group-entry-desc">${t('輸入團主提供的團號（如 MFG-8K3P）或直接貼上邀請連結，填上自己的名字即可開始選餐！', 'Enter the group code or paste the invite URL to join and pick your meals.')}</div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <div>
-              <label class="field-label">${t('團號或連結 *', 'Group Code or Link *')}</label>
-              <input type="text" id="groupJoinCodeInput" class="select-input" style="font-family:monospace; font-weight:900; text-transform:uppercase;" placeholder="MFG-XXXX" value="${escapeHtml(prefillCode)}">
-            </div>
-            <div>
-              <label class="field-label">${t('我的暱稱 *', 'Your Nickname *')}</label>
-              <input type="text" id="groupJoinNickInput" maxlength="16" class="select-input" placeholder="${t('例如：小美', 'e.g. Amy')}" value="${escapeHtml(defaultNick)}">
-            </div>
+      tabBodyHtml = `
+        <div class="group-form-stack">
+          ${welcomeHtml}
+          <div>
+            <label class="field-label">${t('團號或邀請連結', 'Group Code or Invite Link')}</label>
+            <input type="text" id="groupJoinCodeInput" class="select-input" style="font-family:ui-monospace, monospace; font-weight:900; text-transform:uppercase; letter-spacing:0.5px;" placeholder="MFG-XXXX" value="${escapeHtml(prefillCode)}">
           </div>
-          <button type="button" class="btn-outline" style="padding:10px; font-weight:900; border-color:#7C3AED; color:#5B21B6;" onclick="joinGroupOrderByInput()">
-            ${t('加入這個揪團', 'Join Group Order')}
-          </button>
+          <div>
+            <label class="field-label">${t('你的名字', 'Your Name')}</label>
+            <input type="text" id="groupJoinNickInput" maxlength="16" class="select-input" placeholder="${t('例：小美（讓大家知道這份是你的）', 'e.g. Amy')}" value="${escapeHtml(defaultNick)}">
+          </div>
+          ${__mfGroupEntryError ? `<div class="group-inline-error">${escapeHtml(__mfGroupEntryError)}</div>` : ''}
         </div>
+      `;
+      footerHtml = `
+        <button type="button" class="group-cta-primary" ${__mfGroupBusy ? 'disabled' : ''} onclick="joinGroupOrderByInput()">
+          ${__mfGroupBusy ? t('加入中...', 'Joining...') : t('加入揪團並開始點餐', 'Join & Pick Food')}
+        </button>
+      `;
+    }
+
+    body.innerHTML = `
+      <div class="group-entry-tabs">
+        <button type="button" class="group-entry-tab ${!isJoinTab ? 'active' : ''}" onclick="setGroupEntryTab('host')">${t('我要開團', 'Create Group')}</button>
+        <button type="button" class="group-entry-tab ${isJoinTab ? 'active' : ''}" onclick="setGroupEntryTab('join')">${t('加入揪團', 'Join Group')}</button>
       </div>
+      ${tabBodyHtml}
     `;
+    if (footer) footer.innerHTML = footerHtml;
     return;
   }
 
+  // ===== 狀態 B：已在揪團房間內 =====
   const split = calcGroupSplitBreakdown(g, store);
   const inviteUrl = getGroupInviteUrl(g);
   const activeMid = (g.isHost && g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId])
     ? g.activeOrderingMemberId
     : g.myMemberId;
-  const isLiveSync = g.syncMode === 'CLOUD_LIVE' || g.syncMode === 'FIRESTORE_LIVE';
 
   if (titleEl) {
-    titleEl.innerText = `${g.title ? g.title : t('揪團訂餐房間', 'Group Order Room')} (${g.roomCode})`;
+    titleEl.innerText = g.title ? g.title : t(`${g.storeName || ''} 揪團單`, `${g.storeName || ''} Group`);
+  }
+  if (subEl) {
+    subEl.innerText = `${g.storeName || ''} · ${t(`共 ${split.memberCount} 人・${split.totalItems} 份`, `${split.memberCount} ppl · ${split.totalItems} items`)}`;
   }
 
   const qrSvgHtml = state.groupOrderQrOpen && typeof generateDeterministicQrSvg === 'function'
-    ? `<div class="group-qr-collapse">
-         <div style="display:inline-block; padding:8px; background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px;">${generateDeterministicQrSvg(inviteUrl, 170)}</div>
-         <div style="font-size:0.74rem; color:#64748B; font-weight:800; margin-top:6px;">${t('請朋友用手機相機掃碼即可直接加入點餐', 'Scan with phone camera to join this group')}</div>
+    ? `<div class="group-qr-box">
+         <div style="display:inline-block; padding:6px; background:#FFFFFF;">${generateDeterministicQrSvg(inviteUrl, 168)}</div>
+         <div style="font-size:0.74rem; color:#64748B; font-weight:800; margin-top:4px;">${t('請朋友掃碼即可直接加入點餐', 'Scan to join this group order')}</div>
        </div>`
     : '';
 
-  const membersHtml = split.rows.length === 0
-    ? `<div style="text-align:center; padding:20px; color:var(--text-muted); font-weight:800;">${t('目前還沒有人點餐，快把連結傳給朋友吧！', 'No items yet. Share the link with friends!')}</div>`
-    : split.rows.map(row => {
-        const isSelf = row.memberId === g.myMemberId;
-        const isCurrentOrderingTarget = row.memberId === activeMid;
-        const itemsListHtml = row.items.length === 0
-          ? `<div style="font-size:0.76rem; color:#94A3B8; font-style:italic;">${t('尚未選擇餐點（可關閉視窗回到菜單點餐）', 'No items picked yet')}</div>`
-          : row.items.map(it => {
-              const selTxt = it.selections && Object.keys(it.selections).length > 0
-                ? ` (${Object.values(it.selections).join(' / ')})`
-                : '';
-              const noteTxt = it.itemNote ? ` · ${it.itemNote}` : '';
-              return `
-                <div class="group-member-item-row">
-                  <span>${escapeHtml(trTerm(it.baseName || it.name))}<small style="color:#64748B;">${escapeHtml(selTxt + noteTxt)}</small> × ${it.qty}</span>
-                  <span style="font-weight:800; white-space:nowrap;">NT$ ${(Number(it.price) || 0) * (Number(it.qty) || 1)}</span>
-                </div>
-              `;
-            }).join('');
+  const submittedBannerHtml = g.status === 'SUBMITTED'
+    ? `<div style="background:#ECFDF5; border:1.5px solid #10B981; border-radius:14px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+         <div>
+           <div style="font-size:0.92rem; font-weight:950; color:#065F46;">🎉 ${t(`團主已送出訂單！取餐號 #${escapeHtml(g.submittedPickupNumber || '--')}`, `Order submitted! Pickup #${escapeHtml(g.submittedPickupNumber || '--')}`)}</div>
+           <div style="font-size:0.76rem; color:#047857; font-weight:750; margin-top:2px;">${t('可點擊右側查看即時取餐進度', 'Tap to track live order status')}</div>
+         </div>
+         ${g.submittedOrderId ? `<button type="button" class="group-mini-btn primary" style="background:#059669; border-color:#059669;" onclick="closeGroupOrderModal(); openTicketView(${escapeJsAttr(g.submittedOrderId)});">${t('看取餐進度', 'Track Order')}</button>` : ''}
+       </div>`
+    : '';
 
-        return `
-          <div class="group-member-card ${isCurrentOrderingTarget ? 'is-self' : ''}">
-            <div class="group-member-head">
-              <div class="group-member-name">
-                <span>${escapeHtml(row.name)}</span>
-                ${row.isHost ? `<span class="group-order-role-pill host">${t('團主', 'Host')}</span>` : ''}
-                ${isSelf ? `<span class="group-order-role-pill">${t('我', 'You')}</span>` : ''}
-                ${isCurrentOrderingTarget && !isSelf ? `<span class="group-order-role-pill" style="background:#F59E0B; color:#FFF;">${t('代點中', 'Ordering')}</span>` : ''}
+  const membersHtml = split.rows.map(row => {
+    const isSelf = row.memberId === g.myMemberId;
+    const isTarget = row.memberId === activeMid;
+    const canEditItems = g.status !== 'SUBMITTED' && (g.isHost || (isSelf && g.status !== 'LOCKED'));
+    const initial = String(row.name || '友').trim().charAt(0).toUpperCase();
+
+    const statusBadge = row.isHost
+      ? `<span class="group-tag host">${t('團主', 'Host')}</span>`
+      : (row.ready
+          ? `<span class="group-tag ready">✓ ${t('已選好', 'Ready')}</span>`
+          : (row.qty > 0 ? `<span class="group-tag picking">${t('選餐中', 'Picking')}</span>` : `<span class="group-tag">${t('未點餐', 'Waiting')}</span>`));
+
+    const itemsListHtml = row.items.length === 0
+      ? `<div style="font-size:0.78rem; color:#94A3B8;">${isSelf ? t('還沒點餐，按下方按鈕回菜單挑選', 'No items yet — tap below to pick your meal') : t('尚未選擇餐點', 'No items yet')}</div>`
+      : row.items.map((it, idx) => {
+          const selTxt = it.selections && Object.keys(it.selections).length > 0
+            ? Object.values(it.selections).join(' / ')
+            : '';
+          const subLine = [selTxt, it.itemNote].filter(Boolean).join(' · ');
+          return `
+            <div class="group-item-row">
+              <div style="min-width:0; flex:1;">
+                <div style="font-weight:800; color:#0F172A;">${escapeHtml(trTerm(it.baseName || it.name))}</div>
+                ${subLine ? `<div style="font-size:0.72rem; color:#64748B;">${escapeHtml(subLine)}</div>` : ''}
               </div>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <span class="group-member-total">
-                  NT$ ${row.estimatedPay}
-                  ${row.discountShare > 0 ? `<small style="color:#059669; font-weight:800;">(-$${row.discountShare})</small>` : ''}
-                </span>
-                ${g.isHost && !isCurrentOrderingTarget ? `<button type="button" class="group-strip-btn" style="padding:3px 7px; font-size:0.7rem;" onclick="switchActiveGroupOrderingMember(${escapeJsAttr(row.memberId)})">${t('幫他點', 'Order For')}</button>` : ''}
-                ${g.isHost && !isSelf ? `<button type="button" class="btn-danger-soft" style="padding:3px 7px; font-size:0.7rem;" onclick="removeGroupOrderMember(${escapeJsAttr(row.memberId)})">✕</button>` : ''}
+              <div class="group-item-qty-ctrl">
+                ${canEditItems ? `<button type="button" class="group-qty-btn" onclick="adjustGroupItemQty(${escapeJsAttr(row.memberId)}, ${idx}, -1)" aria-label="減少">−</button>` : ''}
+                <span style="min-width:18px; text-align:center; font-weight:900; font-size:0.82rem;">${it.qty}</span>
+                ${canEditItems ? `<button type="button" class="group-qty-btn" onclick="adjustGroupItemQty(${escapeJsAttr(row.memberId)}, ${idx}, 1)" aria-label="增加">＋</button>` : ''}
+                <span style="min-width:52px; text-align:right; font-weight:900; color:#0F172A;">$${(Number(it.price) || 0) * (Number(it.qty) || 1)}</span>
               </div>
             </div>
-            <div class="group-member-items">${itemsListHtml}</div>
+          `;
+        }).join('');
+
+    return `
+      <div class="group-member-card ${isTarget ? 'is-active' : ''}">
+        <div class="group-member-head">
+          <div class="group-member-left">
+            <span class="group-avatar ${row.isHost ? 'host' : ''}">${escapeHtml(initial)}</span>
+            <div class="group-member-name">
+              <span>${escapeHtml(row.name)}</span>
+              ${statusBadge}
+              ${isSelf && !row.isHost ? `<span class="group-tag">${t('我', 'You')}</span>` : ''}
+            </div>
           </div>
-        `;
-      }).join('');
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="group-member-total">
+              NT$ ${row.estimatedPay}${row.discountShare > 0 ? `<small style="color:#059669; font-weight:800;"> (-$${row.discountShare})</small>` : ''}
+            </span>
+            ${g.isHost && g.status !== 'SUBMITTED' && !isTarget ? `<button type="button" class="group-mini-btn" onclick="switchActiveGroupOrderingMember(${escapeJsAttr(row.memberId)}, true)">${t('幫他點', 'Order')}</button>` : ''}
+            ${g.isHost && g.status !== 'SUBMITTED' && !isSelf ? `<button type="button" class="group-link-btn danger" style="padding:2px 5px;" onclick="removeGroupOrderMember(${escapeJsAttr(row.memberId)})" title="移除">✕</button>` : ''}
+          </div>
+        </div>
+        <div class="group-member-items">${itemsListHtml}</div>
+      </div>
+    `;
+  }).join('');
 
   body.innerHTML = `
-    <div class="group-share-box">
-      <div class="group-share-code-row">
+    ${submittedBannerHtml}
+
+    <div class="group-invite-card">
+      <div class="group-invite-top">
         <div>
-          <div style="font-size:0.72rem; font-weight:800; color:#6D28D9;">${t('揪團代碼', 'Group Code')}</div>
-          <div class="group-share-code-big">${escapeHtml(g.roomCode)}</div>
+          <div style="font-size:0.7rem; font-weight:800; color:#64748B;">${t('揪團代碼（即時同步）', 'Group Code · Live Sync')}</div>
+          <div class="group-code-display">${escapeHtml(g.roomCode)}</div>
         </div>
-        <span class="group-sync-badge ${isLiveSync ? 'live' : 'link'}">
-          ${isLiveSync ? `● ${t('雲端即時同步中', 'Live Cloud Sync')}` : `● ${t('連結匯入／同裝置即時同步', 'Link & Local Sync')}`}
-        </span>
+        ${g.status === 'LOCKED' ? `<span class="group-tag" style="background:#FEE2E2; color:#B91C1C;">🔒 ${t('已鎖單', 'Locked')}</span>` : `<span class="group-tag ready">● ${t('點餐中', 'Open')}</span>`}
       </div>
-      <div class="group-share-btns">
-        <button type="button" class="group-strip-btn primary" onclick="copyGroupInviteLink()">${ic('copy')} ${t('複製邀請連結', 'Copy Invite Link')}</button>
-        <button type="button" class="group-strip-btn" style="border-color:#06C755; color:#059669;" onclick="shareGroupInviteToLine()">${ic('share')} ${t('傳到 LINE 揪人', 'Share on LINE')}</button>
-        <button type="button" class="group-strip-btn" onclick="toggleGroupOrderQr()">${state.groupOrderQrOpen ? t('收合 QR', 'Hide QR') : t('顯示現場 QR', 'Show QR')}</button>
-        ${g.isHost ? `<button type="button" class="group-strip-btn" onclick="addProxyMemberToGroupOrder()">＋ ${t('幫朋友代點', 'Add Friend')}</button>` : ''}
+      <div class="group-invite-actions">
+        <button type="button" class="group-invite-btn primary" onclick="copyGroupInviteLink()">${ic('copy')} ${t('複製連結', 'Copy Link')}</button>
+        <button type="button" class="group-invite-btn line" onclick="shareGroupInviteToLine()">${ic('share')} LINE</button>
+        <button type="button" class="group-invite-btn" onclick="toggleGroupOrderQr()">${state.groupOrderQrOpen ? t('收合 QR', 'Hide QR') : 'QR Code'}</button>
       </div>
       ${qrSvgHtml}
     </div>
 
-    ${g.status === 'SUBMITTED' ? `
-      <div style="background:#ECFDF5; border:1.5px solid #10B981; color:#065F46; padding:10px 12px; border-radius:12px; font-size:0.84rem; font-weight:900;">
-        ✓ ${t(`團主已送出本團訂單！取餐號碼 #${escapeHtml(g.submittedPickupNumber || '--')}`, `Order placed! Pickup #${escapeHtml(g.submittedPickupNumber || '--')}`)}
-      </div>
-    ` : ''}
-
-    ${!g.isHost ? `
-      <div style="background:#EFF6FF; border:1.5px solid #93C5FD; border-radius:12px; padding:10px 12px; font-size:0.78rem; color:#1E40AF; display:flex; flex-direction:column; gap:8px;">
-        <div style="font-weight:850;">
-          ${isLiveSync
-            ? t('你在菜單點選的餐點會自動同步給團主！也可以點下方複製回傳連結作為備援。', 'Your selections sync automatically to the Host! You can also copy a backup return link below.')
-            : t('選好你的餐點後，請點下方「複製我的餐點回傳給團主」，貼到 LINE 給團主點一下就會自動匯入！', 'After picking your food, tap below to copy your order link and send it to the Host!')}
-        </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" class="group-strip-btn primary" style="background:#2563EB; border-color:#2563EB;" onclick="closeGroupOrderModal()">← ${t('回菜單選我的餐', 'Pick My Food')}</button>
-          <button type="button" class="group-strip-btn" onclick="copyMyGroupReturnLink()">${ic('share')} ${t('複製我的餐點回傳給團主', 'Copy My Order for Host')}</button>
-        </div>
-      </div>
-    ` : `
-      <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:12px; padding:10px 12px;">
-        <div style="font-size:0.76rem; font-weight:900; color:#334155; margin-bottom:6px;">${t('匯入團員回傳的點餐連結／代碼（LINE 貼過來直接貼上即可）', 'Import Member Order Link / Code')}</div>
-        <div style="display:flex; gap:6px;">
-          <input type="text" id="groupHostImportInput" class="select-input" style="flex:1; font-size:0.8rem; padding:7px 10px;" placeholder="${t('貼上團員傳來的回傳連結或代碼...', 'Paste member return URL or code...')}">
-          <button type="button" class="group-strip-btn primary" onclick="importParticipantPayloadToGroup(document.getElementById('groupHostImportInput')?.value)">${t('匯入', 'Import')}</button>
-        </div>
-      </div>
-    `}
-
     <div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <strong style="font-size:0.88rem; color:#0F172A;">${t(`全團點餐明細與分帳（${split.memberCount} 人 / ${split.totalItems} 份）`, `Members & Split (${split.memberCount} / ${split.totalItems} items)`)}</strong>
-        <button type="button" class="group-strip-btn" style="padding:4px 9px; font-size:0.72rem;" onclick="copyGroupSplitSummaryText()">${ic('copy')} ${t('複製分帳清單', 'Copy Split')}</button>
+      <div class="group-section-head" style="margin-bottom:8px;">
+        <strong style="font-size:0.88rem; color:#0F172A;">${t(`團員餐點（${split.memberCount} 人）`, `Orders (${split.memberCount})`)}</strong>
+        <div style="display:flex; gap:6px;">
+          ${g.isHost && g.status !== 'SUBMITTED' ? `<button type="button" class="group-mini-btn" onclick="addProxyMemberToGroupOrder()">＋ ${t('幫朋友代點', 'Add Friend')}</button>` : ''}
+          ${split.totalItems > 0 ? `<button type="button" class="group-mini-btn" style="border-color:#CBD5E1; color:#334155;" onclick="copyGroupSplitSummaryText()">${t('複製分帳', 'Copy Split')}</button>` : ''}
+        </div>
       </div>
       <div class="group-member-list">${membersHtml}</div>
     </div>
-
-    <div class="group-summary-bar">
-      <div>
-        <div style="font-size:0.72rem; color:#94A3B8; font-weight:800;">${t('全團預估合計', 'Group Total')}${split.totalDiscount > 0 ? ` (${t(`已折 -$${split.totalDiscount}`, `Saved -$${split.totalDiscount}`)})` : ''}</div>
-        <div style="font-size:1.3rem; font-weight:950; color:#34D399;">NT$ ${split.netGroupTotal}</div>
-      </div>
-      <div style="font-size:0.76rem; color:#CBD5E1; text-align:right;">
-        <div>${t(`已點餐：${split.orderedMemberCount} / ${split.memberCount} 人`, `Ordered: ${split.orderedMemberCount}/${split.memberCount}`)}</div>
-        <div>${t(`共 ${split.totalItems} 份餐點`, `${split.totalItems} items`)}</div>
-      </div>
-    </div>
-
-    <div class="group-footer-actions">
-      ${g.isHost ? `
-        <button type="button" class="btn-tip-action" style="width:100%; padding:12px; font-size:0.96rem; background:linear-gradient(135deg, #FF5A1F 0%, #EA580C 100%);" ${split.totalItems === 0 ? 'disabled' : ''} onclick="checkoutMergedGroupOrder()">
-          ${t(`團主收單・合併 ${split.totalItems} 份前往結帳 (NT$ ${split.netGroupTotal})`, `Merge ${split.totalItems} Items & Checkout (NT$ ${split.netGroupTotal})`)}
-        </button>
-        <div class="group-action-row">
-          <button type="button" class="btn-outline" style="padding:9px; font-weight:850;" onclick="toggleGroupOrderLock()">
-            ${g.status === 'LOCKED' ? t('解鎖讓團員繼續點', 'Unlock Group') : t('鎖定揪團停止加點', 'Lock Group')}
-          </button>
-          <button type="button" class="btn-danger-soft" style="padding:9px; font-weight:850;" onclick="leaveOrDissolveGroupOrder()">
-            ${t('解散目前揪團', 'Dissolve Group')}
-          </button>
-        </div>
-      ` : `
-        <div class="group-action-row">
-          <button type="button" class="btn-outline" style="padding:9px; font-weight:850;" onclick="closeGroupOrderModal()">← ${t('繼續挑餐', 'Back to Menu')}</button>
-          <button type="button" class="btn-danger-soft" style="padding:9px; font-weight:850;" onclick="leaveOrDissolveGroupOrder()">${t('離開此揪團', 'Leave Group')}</button>
-        </div>
-      `}
-    </div>
   `;
+
+  if (footer) {
+    if (g.status === 'SUBMITTED') {
+      footer.innerHTML = `
+        <button type="button" class="group-cta-primary" onclick="finishSubmittedGroupOrder()">${t('完成並回到點餐頁', 'Done')}</button>
+      `;
+    } else if (g.isHost) {
+      const mainBtnHtml = split.totalItems > 0
+        ? `<button type="button" class="group-cta-primary" onclick="checkoutMergedGroupOrder()">
+             ${t(`統一結帳・${split.totalItems} 份・NT$ ${split.netGroupTotal}`, `Checkout ${split.totalItems} Items · NT$ ${split.netGroupTotal}`)}
+           </button>`
+        : `<button type="button" class="group-cta-primary" onclick="closeGroupOrderModal()">
+             ${t('去菜單挑選餐點', 'Browse Menu & Order')}
+           </button>`;
+
+      footer.innerHTML = `
+        ${mainBtnHtml}
+        <div class="group-subtle-links">
+          <button type="button" class="group-link-btn" onclick="closeGroupOrderModal()">${t('繼續回菜單點餐', 'Back to Menu')}</button>
+          <span style="color:#CBD5E1;">|</span>
+          <button type="button" class="group-link-btn" onclick="toggleGroupOrderLock()">${g.status === 'LOCKED' ? t('解鎖讓大家繼續點', 'Unlock') : t('鎖定停止加點', 'Lock')}</button>
+          <span style="color:#CBD5E1;">|</span>
+          <button type="button" class="group-link-btn danger" onclick="leaveOrDissolveGroupOrder()">${t('解散揪團', 'Dissolve')}</button>
+        </div>
+      `;
+    } else {
+      const me = (g.members && g.members[g.myMemberId]) || { items: [], ready: false };
+      const myQty = (me.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0);
+      const memberMainBtn = g.status === 'LOCKED'
+        ? `<button type="button" class="group-cta-primary" disabled>${t('團主已鎖單結帳中...', 'Host is checking out...')}</button>`
+        : (myQty === 0
+            ? `<button type="button" class="group-cta-primary" onclick="closeGroupOrderModal()">${t('去菜單選我的餐點', 'Pick My Food')}</button>`
+            : (me.ready
+                ? `<button type="button" class="group-cta-primary" style="background:#0F172A; box-shadow:none;" onclick="toggleMyGroupReadyState()">${t('還想修改我的餐點', 'Edit My Items')}</button>`
+                : `<button type="button" class="group-cta-primary ready-btn" onclick="toggleMyGroupReadyState()">✓ ${t(`我選好了・通知團主（${myQty} 份）`, `I'm Ready · Notify Host (${myQty})`)}</button>`));
+
+      footer.innerHTML = `
+        ${memberMainBtn}
+        <div class="group-subtle-links">
+          ${myQty > 0 && !me.ready && g.status !== 'LOCKED' ? `<button type="button" class="group-link-btn" onclick="closeGroupOrderModal()">${t('回菜單繼續加點', 'Add More Items')}</button><span style="color:#CBD5E1;">|</span>` : ''}
+          <button type="button" class="group-link-btn danger" onclick="leaveOrDissolveGroupOrder()">${t('離開此揪團', 'Leave Group')}</button>
+        </div>
+      `;
+    }
+  }
+}
+
+function finishSubmittedGroupOrder() {
+  stopGroupOrderSync();
+  state.groupOrder = null;
+  try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
+  closeGroupOrderModal();
+  refreshGroupOrderUiElements(true);
+  updateCartUI();
 }
 
 async function createNewGroupOrder() {
+  if (__mfGroupBusy) return;
   const pickedStoreId = document.getElementById('groupHostStoreSelect')?.value || state.selectedStoreId;
   const store = state.stores.find(s => s.id === pickedStoreId) || state.stores[0];
   if (!store) return;
-  if (state.selectedStoreId !== store.id && typeof enterStore === 'function') {
-    enterStore(store.id);
-  }
-  const nick = (document.getElementById('groupHostNickInput')?.value || '').trim().slice(0, 16) || '團主';
+
+  const nickInput = document.getElementById('groupHostNickInput');
+  const nick = (nickInput?.value || '').trim().slice(0, 16) || '團主';
   const title = (document.getElementById('groupTitleInput')?.value || '').trim().slice(0, 30);
   saveGroupNickname(nick);
 
+  if (state.selectedStoreId !== store.id && typeof enterStore === 'function') {
+    enterStore(store.id);
+  }
+
   const roomCode = generateGroupRoomCode();
   const hostMid = 'M_' + (state.clientDeviceId || Math.random().toString(36).slice(2, 8)).slice(-8);
-  const existingItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
-    id: it.id,
-    category: it.category || '',
-    name: it.baseName || it.name,
-    baseName: it.baseName || it.name,
-    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
-    price: Number(it.price) || 0,
-    qty: Math.max(1, Number(it.qty) || 1),
-    selections: it.selections ? { ...it.selections } : {},
-    itemNote: String(it.itemNote || '').trim()
-  }));
+  const existingItems = normalizeCartItemsForGroup(state.cartItems);
 
   state.groupOrder = {
     roomCode,
@@ -11286,25 +11642,38 @@ async function createNewGroupOrder() {
     activeOrderingMemberId: hostMid,
     myNickname: nick,
     isHost: true,
-    syncMode: 'FIRESTORE_LIVE',
+    syncMode: 'CLOUD_LIVE',
     status: 'OPEN',
     members: {
       [hostMid]: {
         memberId: hostMid,
         name: nick,
         isHost: true,
+        ready: false,
         items: existingItems,
         updatedAt: Date.now()
       }
     },
+    _lastCartSyncHash: `${hostMid}::${JSON.stringify(existingItems)}`,
     updatedAt: Date.now()
   };
 
+  __mfGroupBusy = true;
+  __mfGroupEntryError = '';
   persistGroupOrderState(true);
-  await pushGroupRoomToFirestore(state.groupOrder, { op: 'create' });
+  refreshGroupOrderUiElements(true);
+
+  const ok = await pushGroupRoomToFirestore(state.groupOrder, { op: 'create' });
+  __mfGroupBusy = false;
+
   startGroupOrderSync(roomCode);
-  refreshGroupOrderUiElements();
-  showToast(t(`已建立揪團 ${roomCode}！快複製連結分享給大家吧`, `Group ${roomCode} created! Share the invite link.`));
+  refreshGroupOrderUiElements(true);
+  updateCartUI();
+  if (ok) {
+    showToast(t(`已建立揪團 ${roomCode}！點「複製連結」或 LINE 傳給朋友`, `Group ${roomCode} ready! Share the link with friends.`));
+  } else {
+    showToast(t(`已建立揪團 ${roomCode}（網路不穩時會自動重試同步）`, `Group ${roomCode} created`));
+  }
 }
 
 function extractGroupCodeFromInput(raw) {
@@ -11316,15 +11685,18 @@ function extractGroupCodeFromInput(raw) {
 }
 
 async function joinGroupOrderByInput() {
+  if (__mfGroupBusy) return;
   const rawCode = document.getElementById('groupJoinCodeInput')?.value || '';
   const nick = (document.getElementById('groupJoinNickInput')?.value || '').trim().slice(0, 16);
   const roomCode = extractGroupCodeFromInput(rawCode);
   if (!roomCode || roomCode.length < 4) {
-    showToast(t('請輸入正確的揪團代碼（例如 MFG-8K3P）或邀請連結', 'Please enter a valid group code or invite URL'));
+    __mfGroupEntryError = t('請輸入正確的團號（例如 MFG-8K3P）或貼上邀請連結', 'Please enter a valid group code or invite URL');
+    renderGroupOrderModal();
     return;
   }
   if (!nick) {
-    showToast(t('請先填寫你的暱稱，方便團主辨識你的餐點！', 'Please enter your nickname first!'));
+    __mfGroupEntryError = t('請輸入你的名字，方便團主辨識你的餐點', 'Please enter your name first');
+    renderGroupOrderModal();
     document.getElementById('groupJoinNickInput')?.focus();
     return;
   }
@@ -11336,19 +11708,14 @@ async function joinGroupOrderRoom(roomCode, nickname) {
   const cleanNick = String(nickname || '').trim().slice(0, 16) || '團員';
   saveGroupNickname(cleanNick);
 
-  const myMid = 'M_' + (state.clientDeviceId || Math.random().toString(36).slice(2, 8)).slice(-8) + '_' + Math.random().toString(36).slice(2, 5);
+  __mfGroupBusy = true;
+  __mfGroupEntryError = '';
+  renderGroupOrderModal();
+
   let baseRoom = null;
   const cloudRoom = await fetchGroupOrderRoomFromCloud(cleanCode);
   if (cloudRoom && !cloudRoom.__notFound) {
     baseRoom = cloudRoom;
-    if (baseRoom.status === 'SUBMITTED') {
-      showToast(t('此揪團已完成結帳送單，無法再加入！', 'This group order has already been submitted.'));
-      return;
-    }
-    if (baseRoom.status === 'LOCKED') {
-      showToast(t('團主已鎖定此揪團準備結帳，請聯絡團主解鎖後再加入！', 'Host has locked this group order.'));
-      return;
-    }
   } else {
     try {
       const localRaw = localStorage.getItem(GROUP_ORDER_ROOM_PREFIX + cleanCode);
@@ -11356,69 +11723,83 @@ async function joinGroupOrderRoom(roomCode, nickname) {
     } catch (e) {}
   }
 
-  const targetStoreId = (baseRoom && baseRoom.storeId) || state.selectedStoreId || (state.stores[0] && state.stores[0].id);
+  __mfGroupBusy = false;
+
+  if (!baseRoom) {
+    __mfGroupEntryError = t(`找不到團號「${cleanCode}」，請確認是否輸入正確或已被解散`, `Group "${cleanCode}" not found or expired`);
+    renderGroupOrderModal();
+    return;
+  }
+  if (baseRoom.status === 'SUBMITTED') {
+    __mfGroupEntryError = t('此揪團已完成結帳送單，無法再加入', 'This group order has already been submitted');
+    renderGroupOrderModal();
+    return;
+  }
+  if (baseRoom.status === 'LOCKED') {
+    __mfGroupEntryError = t('團主已鎖定此揪團準備結帳，如需加入請聯絡團主解鎖', 'Host has locked this group order for checkout');
+    renderGroupOrderModal();
+    return;
+  }
+
+  const targetStoreId = baseRoom.storeId || state.selectedStoreId || (state.stores[0] && state.stores[0].id);
   const store = state.stores.find(s => s.id === targetStoreId) || state.stores[0];
   if (!store) {
-    showToast(t('找不到此揪團所屬的餐廳，請確認團號是否正確', 'Store not found for this group code'));
+    __mfGroupEntryError = t('找不到此揪團所屬的餐廳', 'Store not found');
+    renderGroupOrderModal();
     return;
   }
   if (state.selectedStoreId !== store.id && typeof enterStore === 'function') {
     enterStore(store.id);
   }
 
-  const myItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
-    id: it.id,
-    category: it.category || '',
-    name: it.baseName || it.name,
-    baseName: it.baseName || it.name,
-    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
-    price: Number(it.price) || 0,
-    qty: Math.max(1, Number(it.qty) || 1),
-    selections: it.selections ? { ...it.selections } : {},
-    itemNote: String(it.itemNote || '').trim()
-  }));
-
-  const members = (baseRoom && baseRoom.members && typeof baseRoom.members === 'object') ? { ...baseRoom.members } : {};
+  const myMid = 'M_' + (state.clientDeviceId || Math.random().toString(36).slice(2, 8)).slice(-8) + '_' + Math.random().toString(36).slice(2, 5);
+  const myItems = normalizeCartItemsForGroup(state.cartItems);
+  const members = (baseRoom.members && typeof baseRoom.members === 'object') ? { ...baseRoom.members } : {};
   members[myMid] = {
     memberId: myMid,
     name: cleanNick,
     isHost: false,
+    ready: false,
     items: myItems,
     updatedAt: Date.now()
   };
 
   state.groupOrder = {
     roomCode: cleanCode,
-    storeId: (baseRoom && baseRoom.storeId) || store.id,
-    storeName: (baseRoom && baseRoom.storeName) || store.name,
-    title: (baseRoom && baseRoom.title) || '',
-    hostMemberId: (baseRoom && baseRoom.hostMemberId) || '',
+    storeId: store.id,
+    storeName: baseRoom.storeName || store.name,
+    title: baseRoom.title || '',
+    hostMemberId: baseRoom.hostMemberId || '',
     myMemberId: myMid,
     activeOrderingMemberId: myMid,
     myNickname: cleanNick,
     isHost: false,
-    syncMode: (cloudRoom && !cloudRoom.__notFound) ? 'CLOUD_LIVE' : 'LINK_SYNC',
-    status: (baseRoom && baseRoom.status) || 'OPEN',
+    syncMode: 'CLOUD_LIVE',
+    status: baseRoom.status || 'OPEN',
     members,
+    _lastCartSyncHash: `${myMid}::${JSON.stringify(myItems)}`,
     updatedAt: Date.now()
   };
   state.pendingGroupJoinCode = '';
+  __mfGroupPreviewRoom = null;
 
   persistGroupOrderState(true);
-  startGroupOrderSync(cleanCode);
   await pushMyMemberItemsToFirestore(state.groupOrder, members[myMid]);
-  refreshGroupOrderUiElements();
-  showToast(t(`已加入揪團 ${cleanCode}！回菜單選好餐點後會自動同步`, `Joined group ${cleanCode}! Pick your meals on the menu.`));
+  startGroupOrderSync(cleanCode);
+  closeGroupOrderModal();
+  refreshGroupOrderUiElements(true);
+  updateCartUI();
+  showToast(t(`已加入揪團！直接從菜單選你的餐點，選完按底部按鈕通知團主`, `Joined! Pick your meals on the menu.`));
 }
 
 async function addProxyMemberToGroupOrder() {
   const g = getActiveGroupOrderForStore(state.selectedStoreId);
   if (!g || !g.isHost) return;
   const friendName = await showAppPromptModal({
-    title: t('幫朋友／同學代點餐點', 'Order for a Friend'),
-    message: t('輸入朋友的暱稱後，系統會切換為幫他選餐（點完可隨時切回自己或下一位朋友）：', 'Enter your friend\'s name to add items under their name:'),
-    placeholder: t('例如：小明、小華', 'e.g. Ben'),
-    confirmText: t('開始幫他點餐', 'Start Ordering')
+    title: t('幫旁邊的朋友代點', 'Order for a Friend'),
+    message: t('輸入朋友名字，選完餐按底部「完成代點」就會自動切回自己：', 'Enter your friend\'s name:'),
+    placeholder: t('例：小明、小華', 'e.g. Ben'),
+    confirmText: t('去幫他選餐', 'Pick Their Food')
   });
   if (!friendName || !String(friendName).trim()) return;
   const cleanName = String(friendName).trim().slice(0, 16);
@@ -11428,30 +11809,34 @@ async function addProxyMemberToGroupOrder() {
     memberId: proxyMid,
     name: cleanName,
     isHost: false,
+    isProxy: true,
+    ready: false,
     items: [],
     updatedAt: Date.now()
   };
+  await pushMyMemberItemsToFirestore(g, g.members[proxyMid]);
   switchActiveGroupOrderingMember(proxyMid, true);
-  showToast(t(`已切換為幫「${cleanName}」點餐！請直接從菜單挑選他的餐點`, `Now ordering for "${cleanName}". Pick their items on the menu!`));
+  showToast(t(`現在正在幫「${cleanName}」點餐！`, `Now ordering for "${cleanName}"`));
 }
 
 function switchActiveGroupOrderingMember(memberId, autoCloseModal = false) {
   const g = getActiveGroupOrderForStore(state.selectedStoreId);
   if (!g || !g.isHost || !g.members || !g.members[memberId]) return;
-  // 先將目前這位成員的購物車存回團單，再切入目標成員的購物車
   syncMyCartToActiveGroupOrder();
+  flushGroupCartSyncNow();
+
   g.activeOrderingMemberId = memberId;
-  const targetItems = Array.isArray(g.members[memberId].items) ? g.members[memberId].items : [];
+  const targetItems = normalizeCartItemsForGroup(g.members[memberId].items);
   state.cartItems = JSON.parse(JSON.stringify(targetItems));
   if (!state.cartByStoreMap) state.cartByStoreMap = {};
   state.cartByStoreMap[state.selectedStoreId] = state.cartItems;
+  g._lastCartSyncHash = `${memberId}::${JSON.stringify(targetItems)}`;
+
   persistGroupOrderState(true);
   updateCartUI();
-  refreshGroupOrderUiElements();
+  refreshGroupOrderUiElements(true);
   if (autoCloseModal) {
     closeGroupOrderModal();
-  } else {
-    showToast(t(`已切換為編輯「${g.members[memberId].name}」的餐點`, `Switched to "${g.members[memberId].name}"`));
   }
 }
 
@@ -11462,14 +11847,16 @@ function removeGroupOrderMember(memberId) {
   delete g.members[memberId];
   if (g.activeOrderingMemberId === memberId) {
     g.activeOrderingMemberId = g.myMemberId;
-    state.cartItems = JSON.parse(JSON.stringify((g.members[g.myMemberId] && g.members[g.myMemberId].items) || []));
+    state.cartItems = JSON.parse(JSON.stringify(normalizeCartItemsForGroup(g.members[g.myMemberId]?.items)));
+    g._lastCartSyncHash = `${g.myMemberId}::${JSON.stringify(normalizeCartItemsForGroup(state.cartItems))}`;
     updateCartUI();
   }
   g.updatedAt = Date.now();
   persistGroupOrderState(true);
   pushGroupRoomToFirestore(g, { op: 'removeMember', targetMemberId: memberId });
-  refreshGroupOrderUiElements();
-  showToast(t(`已移除「${removedName}」的餐點`, `Removed "${removedName}" from group`));
+  refreshGroupOrderUiElements(true);
+  refreshGroupFloatingBarSummaryOnly();
+  showToast(t(`已移除「${removedName}」`, `Removed "${removedName}"`));
 }
 
 function toggleGroupOrderLock() {
@@ -11477,20 +11864,15 @@ function toggleGroupOrderLock() {
   if (!g || !g.isHost) return;
   g.status = g.status === 'LOCKED' ? 'OPEN' : 'LOCKED';
   if (g.status === 'OPEN' && g._isMergedCheckout) {
-    g._isMergedCheckout = false;
-    const activeMid = (g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId]) ? g.activeOrderingMemberId : g.myMemberId;
-    const ownItems = (g.members && g.members[activeMid] && Array.isArray(g.members[activeMid].items)) ? g.members[activeMid].items : [];
-    state.cartItems = JSON.parse(JSON.stringify(ownItems));
-    state.activeGroupCheckoutSnapshot = null;
-    updateCartUI();
+    cancelMergedGroupCheckout(false);
   }
   g.updatedAt = Date.now();
   persistGroupOrderState(true);
   pushGroupRoomToFirestore(g, { op: g.status === 'LOCKED' ? 'lock' : 'unlock' });
-  refreshGroupOrderUiElements();
+  refreshGroupOrderUiElements(true);
   showToast(g.status === 'LOCKED'
-    ? t('已鎖定揪團，準備統一收單結帳！', 'Group locked for checkout')
-    : t('已重新開放揪團加點', 'Group unlocked'));
+    ? t('已鎖定揪團，團員暫停加點', 'Group locked')
+    : t('已重新開放加點', 'Group unlocked'));
 }
 
 function copyTextToClipboardSafe(text, okMsg) {
@@ -11498,7 +11880,7 @@ function copyTextToClipboardSafe(text, okMsg) {
   if (!str) return;
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     navigator.clipboard.writeText(str)
-      .then(() => showToast(okMsg || t('已複製到剪貼簿', 'Copied!')))
+      .then(() => showToast(okMsg || t('已複製', 'Copied!')))
       .catch(() => fallbackCopyTextSafe(str, okMsg));
   } else {
     fallbackCopyTextSafe(str, okMsg);
@@ -11515,9 +11897,9 @@ function fallbackCopyTextSafe(text, okMsg) {
     ta.select();
     document.execCommand('copy');
     document.body.removeChild(ta);
-    showToast(okMsg || t('已複製到剪貼簿', 'Copied!'));
+    showToast(okMsg || t('已複製', 'Copied!'));
   } catch (e) {
-    showToast(t('無法自動複製，請手動選取文字複製', 'Copy failed'));
+    showToast(t('無法自動複製，請手動選取', 'Copy failed'));
   }
 }
 
@@ -11525,17 +11907,16 @@ function copyGroupInviteLink() {
   const g = state.groupOrder;
   if (!g) return;
   const url = getGroupInviteUrl(g);
-  const msg = `🍱 我開了【${g.storeName || '學餐'}】揪團訂餐（團號 ${g.roomCode}）${g.title ? `：${g.title}` : ''}\n點連結一起選餐：\n${url}`;
-  copyTextToClipboardSafe(msg, t('已複製揪團邀請訊息與連結，快貼到 LINE 群組！', 'Invite link copied!'));
+  const msg = `🍱 一起點【${g.storeName || '學餐'}】！${g.title ? `（${g.title}）` : ''}\n點連結直接加入點餐（團號 ${g.roomCode}）：\n${url}`;
+  copyTextToClipboardSafe(msg, t('已複製邀請連結，直接貼到 LINE 群組即可！', 'Invite link copied!'));
 }
 
 function shareGroupInviteToLine() {
   const g = state.groupOrder;
   if (!g) return;
   const url = getGroupInviteUrl(g);
-  const text = `🍱 我開了【${g.storeName || '學餐'}】揪團訂餐（團號 ${g.roomCode}）${g.title ? `：${g.title}` : ''}，快點連結一起點餐！\n${url}`;
-  const lineUrl = `https://line.me/R/msg/text/?${encodeURIComponent(text)}`;
-  window.open(lineUrl, '_blank', 'noopener');
+  const text = `🍱 一起點【${g.storeName || '學餐'}】！${g.title ? `（${g.title}）` : ''}點連結直接加入（團號 ${g.roomCode}）：\n${url}`;
+  window.open(`https://line.me/R/msg/text/?${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
 
 function toggleGroupOrderQr() {
@@ -11547,15 +11928,8 @@ function copyMyGroupReturnLink() {
   const g = state.groupOrder;
   if (!g) return;
   syncMyCartToActiveGroupOrder();
-  const me = g.members && g.members[g.myMemberId];
-  const qty = me && Array.isArray(me.items) ? me.items.reduce((s, i) => s + (Number(i.qty) || 1), 0) : 0;
-  if (qty <= 0) {
-    showToast(t('你還沒點任何餐點喔！請先回菜單選餐', 'Add at least 1 item to your cart first!'));
-    return;
-  }
   const url = getMyGroupReturnUrl(g);
-  const msg = `🙋 【${g.myNickname || '團員'}】選好 ${qty} 份餐點了（團號 ${g.roomCode}），請團主點連結自動匯入：\n${url}`;
-  copyTextToClipboardSafe(msg, t('已複製你的點餐回傳連結！貼給團主即可自動匯入', 'Return order link copied! Send it to the Host.'));
+  copyTextToClipboardSafe(url, t('已複製餐點回傳連結', 'Return link copied'));
 }
 
 function importParticipantPayloadToGroup(rawInput) {
@@ -11563,17 +11937,12 @@ function importParticipantPayloadToGroup(rawInput) {
   const store = state.stores.find(s => s.id === state.selectedStoreId);
   if (!g || !store) return false;
   const raw = String(rawInput || '').trim();
-  if (!raw) {
-    showToast(t('請貼上團員傳來的點餐回傳連結或代碼', 'Paste the member return link or code'));
-    return false;
-  }
+  if (!raw) return false;
   const match = raw.match(/[?&]gadd=([A-Za-z0-9_-]+)/);
   const b64 = match ? match[1] : raw;
   const decoded = decodeGroupPayloadBase64Url(b64);
-  if (!decoded || !Array.isArray(decoded.it)) {
-    showToast(t('無法解析這段點餐代碼，請確認是否複製完整連結', 'Invalid member order link/code'));
-    return false;
-  }
+  if (!decoded || !Array.isArray(decoded.it)) return false;
+
   const liveMenus = Array.isArray(store.menus) ? store.menus : [];
   const importedItems = decoded.it.map(ci => {
     const liveM = liveMenus.find(m => String(m.id) === String(ci.i)) || liveMenus.find(m => String(m.name) === String(ci.n));
@@ -11597,30 +11966,30 @@ function importParticipantPayloadToGroup(rawInput) {
     memberId: mid,
     name: memberName,
     isHost: false,
+    ready: true,
     items: importedItems,
     updatedAt: Date.now()
   };
   g.updatedAt = Date.now();
   persistGroupOrderState(true);
-  pushGroupRoomToFirestore(g);
-  const inp = document.getElementById('groupHostImportInput');
-  if (inp) inp.value = '';
-  refreshGroupOrderUiElements();
+  pushGroupRoomToFirestore(g, { op: 'syncAllMembers' });
+  refreshGroupOrderUiElements(true);
+  refreshGroupFloatingBarSummaryOnly();
   const qtySum = importedItems.reduce((s, it) => s + it.qty, 0);
-  showToast(t(`已匯入「${memberName}」的 ${qtySum} 份餐點！`, `Imported ${qtySum} item(s) from "${memberName}"!`));
+  showToast(t(`已匯入「${memberName}」的 ${qtySum} 份餐點`, `Imported ${qtySum} item(s) from "${memberName}"`));
   return true;
 }
 
 function buildGroupSplitSummaryText(splitObj, storeName, roomCode, pickupNumber = '') {
   const lines = [];
-  lines.push(`🍱【${storeName || 'MealFlow'}】揪團分帳明細${roomCode ? `（${roomCode}）` : ''}${pickupNumber ? ` · 取餐號 #${pickupNumber}` : ''}`);
+  lines.push(`🍱【${storeName || 'MealFlow'}】揪團分帳${pickupNumber ? `（取餐號 #${pickupNumber}）` : ''}`);
   (splitObj.rows || []).forEach((r, idx) => {
     if (!r || r.qty <= 0) return;
     const itemSummary = r.items.map(it => `${it.baseName || it.name}×${it.qty}`).join('、');
-    lines.push(`${idx + 1}. ${r.name}：${itemSummary} ➔ NT$ ${r.estimatedPay}${r.discountShare > 0 ? ` (已攤折-$${r.discountShare})` : ''}`);
+    lines.push(`${idx + 1}. ${r.name}：${itemSummary} ➔ $${r.estimatedPay}${r.discountShare > 0 ? ` (省$${r.discountShare})` : ''}`);
   });
-  lines.push('--------------------');
-  lines.push(`共 ${splitObj.orderedMemberCount || splitObj.memberCount} 人 / ${splitObj.totalItems} 份，全團實付 NT$ ${splitObj.netGroupTotal}`);
+  lines.push('──────────');
+  lines.push(`共 ${splitObj.orderedMemberCount || splitObj.memberCount} 人 / ${splitObj.totalItems} 份・合計 NT$ ${splitObj.netGroupTotal}`);
   return lines.join('\n');
 }
 
@@ -11631,7 +12000,7 @@ function copyGroupSplitSummaryText(orderIdForSavedSnap = '') {
       if (raw) {
         const snap = JSON.parse(raw);
         const txt = buildGroupSplitSummaryText(snap.split, snap.storeName, snap.roomCode, snap.pickupNumber);
-        copyTextToClipboardSafe(txt, t('已複製揪團分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
+        copyTextToClipboardSafe(txt, t('已複製分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
         return;
       }
     } catch (e) {}
@@ -11641,7 +12010,29 @@ function copyGroupSplitSummaryText(orderIdForSavedSnap = '') {
   if (!g) return;
   const split = calcGroupSplitBreakdown(g, store);
   const txt = buildGroupSplitSummaryText(split, g.storeName || (store && store.name) || '', g.roomCode, g.submittedPickupNumber || '');
-  copyTextToClipboardSafe(txt, t('已複製揪團分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
+  copyTextToClipboardSafe(txt, t('已複製分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
+}
+
+function cancelMergedGroupCheckout(unlockIfAuto = true) {
+  const g = state.groupOrder;
+  if (!g || !g._isMergedCheckout) return;
+  g._isMergedCheckout = false;
+  const activeMid = (g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId]) ? g.activeOrderingMemberId : g.myMemberId;
+  const ownItems = normalizeCartItemsForGroup(g.members && g.members[activeMid] && g.members[activeMid].items);
+  state.cartItems = JSON.parse(JSON.stringify(ownItems));
+  if (!state.cartByStoreMap) state.cartByStoreMap = {};
+  state.cartByStoreMap[g.storeId] = state.cartItems;
+  g._lastCartSyncHash = `${activeMid}::${JSON.stringify(ownItems)}`;
+  state.activeGroupCheckoutSnapshot = null;
+
+  if (unlockIfAuto && g._autoLockedForCheckout && g.status === 'LOCKED') {
+    g.status = 'OPEN';
+    g._autoLockedForCheckout = false;
+    pushGroupRoomToFirestore(g, { op: 'unlock' });
+  }
+  persistGroupOrderState(true);
+  updateCartUI();
+  refreshGroupOrderUiElements(true);
 }
 
 function checkoutMergedGroupOrder() {
@@ -11650,18 +12041,19 @@ function checkoutMergedGroupOrder() {
   if (!g || !g.isHost || !store) return;
 
   syncMyCartToActiveGroupOrder();
+  flushGroupCartSyncNow();
   const split = calcGroupSplitBreakdown(g, store);
   if (split.totalItems === 0) {
-    showToast(t('團單內還沒有任何餐點喔！', 'No items in the group order yet!'));
+    showToast(t('團單內還沒有餐點喔！', 'No items in the group order yet!'));
     return;
   }
 
+  g._autoLockedForCheckout = g.status !== 'LOCKED';
   g.status = 'LOCKED';
   g._isMergedCheckout = true;
   persistGroupOrderState(true);
   pushGroupRoomToFirestore(g, { op: 'lock' });
 
-  // 合併所有團員餐點，自動在每道餐點備註加上 [暱稱] 讓廚房與貼紙能一眼分辨是誰的餐
   const mergedCart = [];
   split.rows.forEach(row => {
     row.items.forEach(it => {
@@ -11698,7 +12090,6 @@ function checkoutMergedGroupOrder() {
   closeGroupOrderModal();
   updateCartUI();
   openCartModal();
-  showToast(t(`已合併全團 ${split.orderedMemberCount} 人共 ${split.totalItems} 份餐點！每份皆已標記團員名稱`, `Merged ${split.totalItems} items from ${split.orderedMemberCount} members!`));
 }
 
 function finalizeGroupOrderAfterCheckout(savedOrder) {
@@ -11718,6 +12109,7 @@ function finalizeGroupOrderAfterCheckout(savedOrder) {
   if (g && savedOrder && savedOrder.orderId && String(g.storeId) === String(savedOrder.storeId)) {
     g.status = 'SUBMITTED';
     g._isMergedCheckout = false;
+    g._autoLockedForCheckout = false;
     g.submittedOrderId = savedOrder.orderId;
     g.submittedPickupNumber = savedOrder.pickupNumber || '';
     g.updatedAt = Date.now();
@@ -11739,16 +12131,16 @@ function renderTicketGroupSplitCardHtml(order) {
   if (!snap || !snap.split || !Array.isArray(snap.split.rows) || snap.split.rows.length === 0) return '';
 
   return `
-    <div style="text-align:left; background:linear-gradient(135deg, #F5F3FF 0%, #EEF2FF 100%); border:1.5px solid #C4B5FD; border-radius:14px; padding:14px; margin:14px 0;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-        <strong style="font-size:0.9rem; color:#4C1D95;">${typeof mfIcon === 'function' ? mfIcon('users') + ' ' : ''}${t(`揪團分帳明細 (${snap.roomCode})`, `Group Split (${snap.roomCode})`)}</strong>
-        <button type="button" class="group-strip-btn primary" onclick="copyGroupSplitSummaryText(${escapeJsAttr(order.orderId)})">${t('複製收款清單 (LINE)', 'Copy Split Text')}</button>
+    <div style="text-align:left; background:#FFF7ED; border:1.5px solid #FED7AA; border-radius:14px; padding:14px; margin:14px 0;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <strong style="font-size:0.9rem; color:#9A3412;">${typeof mfIcon === 'function' ? mfIcon('users') + ' ' : ''}${t(`揪團分帳明細`, `Group Split`)}</strong>
+        <button type="button" class="group-mini-btn primary" onclick="copyGroupSplitSummaryText(${escapeJsAttr(order.orderId)})">${t('複製 LINE 收款清單', 'Copy Split Text')}</button>
       </div>
-      <div style="display:flex; flex-direction:column; gap:5px; font-size:0.82rem; color:#334155;">
+      <div style="display:flex; flex-direction:column; gap:6px; font-size:0.82rem; color:#334155;">
         ${snap.split.rows.filter(r => r.qty > 0).map(r => `
-          <div style="display:flex; justify-content:space-between; gap:8px; border-bottom:1px dashed #DDD6FE; padding-bottom:4px;">
+          <div style="display:flex; justify-content:space-between; gap:8px; border-bottom:1px dashed #FED7AA; padding-bottom:5px;">
             <span><strong>${escapeHtml(r.name)}</strong>：${escapeHtml(r.items.map(it => `${it.baseName || it.name}×${it.qty}`).join('、'))}</span>
-            <strong style="color:#5B21B6; white-space:nowrap;">NT$ ${r.estimatedPay}</strong>
+            <strong style="color:#C2410C; white-space:nowrap;">NT$ ${r.estimatedPay}</strong>
           </div>
         `).join('')}
       </div>
@@ -11760,17 +12152,17 @@ async function leaveOrDissolveGroupOrder() {
   const g = state.groupOrder;
   if (!g) return;
   const ok = await showAppConfirmModal({
-    title: g.isHost ? t('解散目前揪團', 'Dissolve Group Order') : t('離開目前揪團', 'Leave Group Order'),
+    title: g.isHost ? t('解散這個揪團？', 'Dissolve Group?') : t('離開這個揪團？', 'Leave Group?'),
     message: g.isHost
-      ? t('確定要解散這個揪團嗎？你自己的餐點仍會保留在購物車內。', 'Dissolve this group? Your own items stay in your cart.')
-      : t('確定要離開這個揪團嗎？你自己的餐點仍會保留在購物車內。', 'Leave this group? Your items stay in your cart.'),
+      ? t('解散後團員將退出此團，你自己點的餐點會保留在購物車內。', 'Your own items stay in your cart.')
+      : t('離開後你自己的餐點會保留在購物車內，可改為個人結帳。', 'Your items stay in your cart.'),
     confirmText: g.isHost ? t('確定解散', 'Dissolve') : t('確定離開', 'Leave'),
     danger: true
   });
   if (!ok) return;
 
   const myOwnItems = (g.members && g.members[g.myMemberId] && Array.isArray(g.members[g.myMemberId].items))
-    ? JSON.parse(JSON.stringify(g.members[g.myMemberId].items))
+    ? JSON.parse(JSON.stringify(normalizeCartItemsForGroup(g.members[g.myMemberId].items)))
     : null;
 
   pushGroupRoomToFirestore(g, { op: g.isHost ? 'dissolve' : 'leaveMember', targetMemberId: g.myMemberId });
@@ -11784,12 +12176,11 @@ async function leaveOrDissolveGroupOrder() {
     updateCartUI();
   }
   closeGroupOrderModal();
-  refreshGroupOrderUiElements();
-  showToast(g.isHost ? t('已解散揪團並回到個人點餐模式', 'Group dissolved') : t('已離開揪團並回到個人點餐模式', 'Left group order'));
+  refreshGroupOrderUiElements(true);
+  showToast(g.isHost ? t('已解散揪團', 'Group dissolved') : t('已離開揪團', 'Left group'));
 }
 
 function initGroupOrderFromUrlOrStorage() {
-  // 1. 恢復既有的進行中揪團
   try {
     const rawSaved = localStorage.getItem(GROUP_ORDER_ACTIVE_KEY);
     if (rawSaved) {
@@ -11803,7 +12194,6 @@ function initGroupOrderFromUrlOrStorage() {
     }
   } catch (e) {}
 
-  // 2. 處理 ?gadd=...（團主點開團員回傳的點餐連結直接匯入！）
   const pendingImport = state.pendingGroupImportPayload;
   const pendingCode = state.pendingGroupJoinCode;
   if (pendingImport && state.groupOrder && (!pendingCode || state.groupOrder.roomCode === pendingCode)) {
@@ -11821,18 +12211,16 @@ function initGroupOrderFromUrlOrStorage() {
     return;
   }
 
-  // 3. 處理 ?group=MFG-XXXX 邀請連結：自動開啟加入彈窗並預填團號
   if (pendingCode && state.routeMode === 'order') {
     if (!state.groupOrder || state.groupOrder.roomCode !== pendingCode) {
       setTimeout(() => {
-        if (state.selectedStoreId) {
-          openGroupOrderModal();
-        }
+        openGroupOrderModal('join');
       }, 280);
     } else {
-      refreshGroupOrderUiElements();
+      refreshGroupOrderUiElements(true);
     }
   } else if (state.groupOrder) {
-    refreshGroupOrderUiElements();
+    refreshGroupOrderUiElements(true);
+    refreshGroupFloatingBarSummaryOnly();
   }
 }
