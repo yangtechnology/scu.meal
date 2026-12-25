@@ -9123,6 +9123,17 @@ body.portal-mode-active .page-container {
 
 
 /* ==================== 揪團訂餐 (Group Ordering) ==================== */
+.student-util-pill.group-order-pill {
+  background: linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 100%);
+  color: #5B21B6;
+  border-color: #C4B5FD;
+  font-weight: 900;
+}
+.student-util-pill.group-order-pill:hover {
+  background: #DDD6FE;
+  border-color: #8B5CF6;
+}
+
 .in-store-group-btn {
   display: inline-flex;
   align-items: center;

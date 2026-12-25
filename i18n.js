@@ -2840,6 +2840,8 @@ function syncHeaderLanguageControls() {
   });
 
   const iconHtml = (name) => (typeof window.mfIcon === 'function' ? window.mfIcon(name) + ' ' : '');
+  const groupBtn = document.getElementById('btnOpenGroupOrder');
+  if (groupBtn) groupBtn.innerHTML = iconHtml('users') + t('揪團訂', 'Group Order', 'グループ注文', '함께 주문');
   const lookupBtn = document.getElementById('btnOpenOrderLookup');
   if (lookupBtn) lookupBtn.innerHTML = iconHtml('search') + t('查單', 'Lookup', '照会', '조회');
   const advisorBtn = document.getElementById('btnOpenAiAdvisor');

@@ -10980,9 +10980,11 @@ function ensureGroupOrderModalMounted() {
 }
 
 function openGroupOrderModal() {
-  const store = state.stores.find(s => s.id === state.selectedStoreId);
-  if (!store) {
-    showToast(t('請先選擇一間餐廳再使用揪團訂餐', 'Select a store first to start a group order'));
+  const visibleStores = (typeof getVisibleStoresForStudents === 'function')
+    ? getVisibleStoresForStudents()
+    : (Array.isArray(state.stores) ? state.stores : []);
+  if (!state.selectedStoreId && visibleStores.length === 0) {
+    showToast(t('餐廳資料載入中，請稍候再試', 'Loading stores, please try again shortly'));
     return;
   }
   ensureGroupOrderModalMounted();
@@ -11029,17 +11031,30 @@ function getMyGroupReturnUrl(group) {
 function renderGroupOrderModal() {
   const body = document.getElementById('groupOrderModalBody');
   const titleEl = document.getElementById('groupOrderModalTitle');
-  const store = state.stores.find(s => s.id === state.selectedStoreId);
-  if (!body || !store) return;
+  if (!body) return;
+  const visibleStores = (typeof getVisibleStoresForStudents === 'function')
+    ? getVisibleStoresForStudents()
+    : (Array.isArray(state.stores) ? state.stores : []);
+  const store = state.stores.find(s => s.id === state.selectedStoreId)
+    || (state.groupOrder && state.stores.find(s => s.id === state.groupOrder.storeId))
+    || null;
 
-  const g = getActiveGroupOrderForStore(store.id);
+  const g = store ? getActiveGroupOrderForStore(store.id) : (state.groupOrder || null);
   const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
 
   if (!g) {
-    if (titleEl) titleEl.innerText = `${t('揪團訂餐', 'Group Ordering')} · ${trTerm(store.name)}`;
+    if (titleEl) titleEl.innerText = store ? `${t('揪團訂餐', 'Group Ordering')} · ${trTerm(store.name)}` : t('揪團訂餐', 'Group Ordering');
     const defaultNick = getSavedGroupNickname();
     const prefillCode = state.pendingGroupJoinCode || '';
-    const existingCartQty = (state.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0);
+    const existingCartQty = store ? (state.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0) : 0;
+    const storePickerHtml = !store
+      ? `<div>
+           <label class="field-label">${t('選擇揪團餐廳 *', 'Select Store *')}</label>
+           <select id="groupHostStoreSelect" class="select-input">
+             ${(visibleStores.length > 0 ? visibleStores : state.stores).map(st => `<option value="${escapeHtml(st.id)}">${escapeHtml(trTerm(st.name))} (${escapeHtml(st.campus || '')})</option>`).join('')}
+           </select>
+         </div>`
+      : '';
 
     body.innerHTML = `
       <div class="group-entry-grid">
@@ -11048,6 +11063,7 @@ function renderGroupOrderModal() {
           <div class="group-entry-desc">
             ${t('開團後可分享連結或 QR Code 給同學／同事各自點餐，支援即時同步、幫旁邊朋友代點、自動分帳試算，最後由團主一鍵合併結帳（廚房出單自動標記每個人的名字！）。', 'Create a room, share invite link or QR, auto-split totals, and merge all orders into one checkout with name tags on every dish.')}
           </div>
+          ${storePickerHtml}
           <div>
             <label class="field-label">${t('團主暱稱 *', 'Your Nickname *')}</label>
             <input type="text" id="groupHostNickInput" maxlength="16" class="select-input" placeholder="${t('例如：阿明、班代', 'e.g. Alex')}" value="${escapeHtml(defaultNick || '團主')}">
@@ -11236,8 +11252,12 @@ function renderGroupOrderModal() {
 }
 
 async function createNewGroupOrder() {
-  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  const pickedStoreId = document.getElementById('groupHostStoreSelect')?.value || state.selectedStoreId;
+  const store = state.stores.find(s => s.id === pickedStoreId) || state.stores[0];
   if (!store) return;
+  if (state.selectedStoreId !== store.id && typeof enterStore === 'function') {
+    enterStore(store.id);
+  }
   const nick = (document.getElementById('groupHostNickInput')?.value || '').trim().slice(0, 16) || '團主';
   const title = (document.getElementById('groupTitleInput')?.value || '').trim().slice(0, 30);
   saveGroupNickname(nick);
@@ -11312,8 +11332,6 @@ async function joinGroupOrderByInput() {
 }
 
 async function joinGroupOrderRoom(roomCode, nickname) {
-  const store = state.stores.find(s => s.id === state.selectedStoreId);
-  if (!store) return;
   const cleanCode = String(roomCode || '').trim().toUpperCase();
   const cleanNick = String(nickname || '').trim().slice(0, 16) || '團員';
   saveGroupNickname(cleanNick);
@@ -11336,6 +11354,16 @@ async function joinGroupOrderRoom(roomCode, nickname) {
       const localRaw = localStorage.getItem(GROUP_ORDER_ROOM_PREFIX + cleanCode);
       if (localRaw) baseRoom = JSON.parse(localRaw);
     } catch (e) {}
+  }
+
+  const targetStoreId = (baseRoom && baseRoom.storeId) || state.selectedStoreId || (state.stores[0] && state.stores[0].id);
+  const store = state.stores.find(s => s.id === targetStoreId) || state.stores[0];
+  if (!store) {
+    showToast(t('找不到此揪團所屬的餐廳，請確認團號是否正確', 'Store not found for this group code'));
+    return;
+  }
+  if (state.selectedStoreId !== store.id && typeof enterStore === 'function') {
+    enterStore(store.id);
   }
 
   const myItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
