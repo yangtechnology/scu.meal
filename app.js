@@ -479,7 +479,12 @@ function getStoreBusinessHoursStatus(store) {
   const openMins = parseTimeToMins(openStr, 10 * 60 + 30);
   const closeMins = parseTimeToMins(closeStr, 19 * 60 + 30);
 
-  if (nowMins < openMins) {
+  const isOvernight = closeMins < openMins;
+  const isCurrentlyOpen = isOvernight
+    ? (nowMins >= openMins || nowMins < closeMins)
+    : (nowMins >= openMins && nowMins < closeMins);
+
+  if (!isCurrentlyOpen && !isOvernight && nowMins < openMins) {
     return {
       canOrderNow: false,
       canPreOrder: true,
@@ -488,7 +493,7 @@ function getStoreBusinessHoursStatus(store) {
       shortPillText: t(`${openStr} 開門 (可預訂)`, `Opens ${openStr} (Pre-order)`, `${openStr}開店 (予約可)`, `${openStr} 오픈`)
     };
   }
-  if (nowMins > closeMins) {
+  if (!isCurrentlyOpen) {
     return {
       canOrderNow: false,
       canPreOrder: true,
@@ -546,23 +551,29 @@ function getValidPickupTimeSlotsWithQuota(targetDateStr, storeId = null) {
   const breakStartMins = (store && store.breakStartTime) ? parseTimeToMins(store.breakStartTime, -1) : -1;
   const breakEndMins = (store && store.breakEndTime) ? parseTimeToMins(store.breakEndTime, -1) : -1;
 
+  const isOvernight = closeMins < openMins;
   const result = [];
-  for (let hr = 6; hr <= 22; hr++) {
+  for (let hr = 0; hr <= 23; hr++) {
     for (let min of [0, 15, 30, 45]) {
       const totalMins = hr * 60 + min;
-      if (totalMins < openMins || totalMins > closeMins) continue;
+      const withinBizHours = isOvernight
+        ? (totalMins >= openMins || totalMins <= closeMins)
+        : (totalMins >= openMins && totalMins <= closeMins);
+      if (!withinBizHours) continue;
       if (breakStartMins >= 0 && breakEndMins > breakStartMins && totalMins >= breakStartMins && totalMins < breakEndMins) {
         continue;
       }
       if (isToday && totalMins < minAllowedMinutesOfDay) continue;
       const timeLabel = `${String(hr).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
       const isPeak = isPeakHourTimeSlot(timeLabel);
+      const booked = storeId ? getSlotBookedCount(storeId, cleanDate, timeLabel) : 0;
+      const remaining = Math.max(0, maxCap - booked);
       result.push({
         time: timeLabel,
-        booked: 0,
+        booked,
         maxCap,
-        remaining: maxCap,
-        isFull: false,
+        remaining,
+        isFull: remaining <= 0,
         isPeak
       });
     }
@@ -572,6 +583,7 @@ function getValidPickupTimeSlotsWithQuota(targetDateStr, storeId = null) {
 
 function getValidPickupTimeSlots(targetDateStr, storeId = null) {
   return getValidPickupTimeSlotsWithQuota(targetDateStr, storeId)
+    .filter(s => !s.isFull)
     .map(s => s.time);
 }
 
@@ -818,11 +830,13 @@ function sanitizeIncomingOrder(o) {
   const cleanTime = normalizeTimeStr(inferredTime || o.createdAt, '12:15');
   const subtotal = Math.max(0, Number(o.subtotal) || structuredItems.reduce((s, it) => s + it.price * it.qty, 0));
   const cutleryFee = Math.max(0, Number(o.cutleryFee) || 0);
+  const takeoutFee = Math.max(0, Number(o.takeoutFee) || 0);
+  const serviceFee = Math.max(0, Number(o.serviceFee) || 0);
   const discount = Math.max(0, Number(o.discount) || 0);
   const manualDiscount = Math.max(0, Number(o.manualDiscount) || 0);
   const finalTotal = o.finalTotal !== undefined
     ? Math.max(0, Number(o.finalTotal))
-    : Math.max(0, subtotal + cutleryFee - discount - manualDiscount);
+    : Math.max(0, subtotal + cutleryFee + takeoutFee + serviceFee - discount - manualDiscount);
 
   const serverVerCode = String(o.verificationCode || '').trim();
   const isOfflinePending = Boolean(o.isOfflinePending || !serverVerCode);
@@ -1208,7 +1222,7 @@ function saveShiftPettyCashEntries(storeId, dateStr, entries, shiftSlot = null) 
     localStorage.setItem(`mealflow_petty_cash_${storeId}_${compKey}`, JSON.stringify(safeList));
   } catch (e) {}
   if (isMerchantSessionValidNow()) {
-    fetch(GAS_URL, {
+    return fetch(GAS_URL, {
       method: 'POST',
       mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1222,6 +1236,7 @@ function saveShiftPettyCashEntries(storeId, dateStr, entries, shiftSlot = null) 
       })
     }).catch(() => {});
   }
+  return Promise.resolve();
 }
 
 function getLockedShiftRecord(storeId, dateStr, shiftSlot = null) {
@@ -1301,9 +1316,9 @@ function getMerchantAuthPayload() {
   };
 }
 
-// 二-1 & A8：角色權限分級檢查（MANAGER 與 DEVELOPER 均具備最高管理權限）與店長 PIN 現場覆核彈窗
+// 二-1 & A8：角色權限分級檢查（MANAGER 與 DEVELOPER 均具備最高管理權限；未設定角色時預設為最小權限 STAFF）與店長 PIN 現場覆核彈窗
 function isCurrentMerchantManager() {
-  const role = String(state.merchantStaffRole || sessionStorage.getItem('mealflow_merchant_staff_role') || 'MANAGER').toUpperCase();
+  const role = String(state.merchantStaffRole || sessionStorage.getItem('mealflow_merchant_staff_role') || 'STAFF').toUpperCase();
   return role === 'MANAGER' || role === 'DEVELOPER';
 }
 
@@ -1490,6 +1505,13 @@ var state = {
   pendingPaymentResolver: null,
   autoFetchedMissingOrderIds: {},
   fetchingOrderInFlightMap: {},
+
+  // 揪團訂餐狀態 (Group Ordering)
+  groupOrder: null,
+  groupOrderQrOpen: false,
+  pendingGroupJoinCode: '',
+  pendingGroupImportPayload: '',
+  activeGroupCheckoutSnapshot: null,
 
   // 選餐顧問多輪對話歷史與 AI 情境快取
   aiChatMessages: [],
@@ -3061,12 +3083,17 @@ function startLineOAuthLogin() {
 
   const redirectUri = window.location.origin + window.location.pathname;
   const storeState = activeStore ? activeStore.id : 'SYSTEM';
+  const csrfNonce = (typeof crypto !== 'undefined' && crypto.getRandomValues)
+    ? Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('')
+    : Math.random().toString(36).slice(2, 12);
+  const fullState = `bind_${storeState}_${csrfNonce}`;
   try {
     sessionStorage.setItem('mealflow_line_oauth_redirect', redirectUri);
     sessionStorage.setItem('mealflow_line_oauth_store', storeState);
+    sessionStorage.setItem('mealflow_line_oauth_nonce', csrfNonce);
   } catch (e) {}
 
-  const authUrl = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=bind_${encodeURIComponent(storeState)}&scope=profile%20openid`;
+  const authUrl = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(fullState)}&scope=profile%20openid`;
   window.location.href = authUrl;
 }
 
@@ -3076,7 +3103,19 @@ async function checkLineOAuthCallbackOnLoad() {
   const oauthState = params.get('state') || '';
   if (!code || !oauthState.startsWith('bind')) return;
 
-  const storeIdFromState = oauthState.includes('_') ? oauthState.split('_')[1] : (sessionStorage.getItem('mealflow_line_oauth_store') || '');
+  const stateParts = oauthState.split('_');
+  const storeIdFromState = stateParts[1] || (sessionStorage.getItem('mealflow_line_oauth_store') || '');
+  const returnedNonce = stateParts.slice(2).join('_');
+  const expectedNonce = (() => { try { return sessionStorage.getItem('mealflow_line_oauth_nonce') || ''; } catch (e) { return ''; } })();
+  if (expectedNonce && returnedNonce !== expectedNonce) {
+    showToast(t('LINE 授權驗證狀態異常（CSRF 防護攔截），請重新點擊綁定', 'LINE OAuth state mismatch. Please try binding again.'));
+    params.delete('code');
+    params.delete('state');
+    const cleanSearch = params.toString();
+    try { window.history.replaceState({}, '', window.location.pathname + (cleanSearch ? '?' + cleanSearch : '')); } catch (e) {}
+    return;
+  }
+  try { sessionStorage.removeItem('mealflow_line_oauth_nonce'); } catch (e) {}
   const redirectUri = sessionStorage.getItem('mealflow_line_oauth_redirect') || (window.location.origin + window.location.pathname);
 
   showToast('正在完成 LINE 帳號授權綁定...');
@@ -3820,7 +3859,7 @@ function showAppFormModal(opts = {}) {
           ${fields.map((f, idx) => `
             <div>
               <label class="field-label">${escapeHtml(f.label || f.key)}</label>
-              <input type="${escapeHtml(f.type || 'text')}" id="appDialogField-${escapeHtml(f.key)}" class="select-input" style="font-size:0.92rem; padding:10px 12px;" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''} placeholder="${escapeHtml(f.placeholder || '')}" value="${escapeHtml(f.value !== undefined ? String(f.value) : '')}" onkeydown="if(event.key==='Enter'){ event.preventDefault(); ${idx === fields.length - 1 ? 'resolveAppCustomDialog()' : `document.getElementById('appDialogField-${escapeHtml(fields[idx + 1].key)}')?.focus()`}; }">
+              <input type="${escapeHtml(f.type || 'text')}" id="appDialogField-${escapeHtml(f.key)}" class="select-input" style="font-size:0.92rem; padding:10px 12px;" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''} placeholder="${escapeHtml(f.placeholder || '')}" value="${escapeHtml(f.value !== undefined ? String(f.value) : '')}" onkeydown="if(event.key==='Enter'){ event.preventDefault(); ${idx === fields.length - 1 ? 'resolveAppCustomDialog()' : `document.getElementById(${escapeJsAttr('appDialogField-' + fields[idx + 1].key)})?.focus()`}; }">
             </div>
           `).join('')}
         </div>
@@ -4093,11 +4132,36 @@ function detectRouteFromUrl() {
   const pathStoreMatch = rawPath.match(/\/store\/(S\d{2,3})/i);
   const hashStoreMatch = (window.location.hash || '').match(/^#?(S\d{2,3})$/i);
   const urlStoreParam = (params.get('store') || (pathStoreMatch ? pathStoreMatch[1] : '') || (hashStoreMatch ? hashStoreMatch[1] : '')).toUpperCase();
+  const urlGroupParam = String(params.get('group') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+  const urlGroupAddParam = String(params.get('gadd') || '').trim();
+  if (urlGroupParam) state.pendingGroupJoinCode = urlGroupParam;
+  if (urlGroupAddParam) state.pendingGroupImportPayload = urlGroupAddParam;
 
   if (campusParam && state.stores.some(s => s.campus === campusParam)) {
     state.campus = campusParam;
   }
+  const swapStudentStoreCartSafe = (nextStoreId) => {
+    if (!state.cartByStoreMap || typeof state.cartByStoreMap !== 'object') state.cartByStoreMap = {};
+    if (state.selectedStoreId && state.selectedStoreId !== nextStoreId) {
+      if (Array.isArray(state.cartItems) && state.cartItems.length > 0) {
+        state.cartByStoreMap[state.selectedStoreId] = state.cartItems;
+      } else {
+        delete state.cartByStoreMap[state.selectedStoreId];
+      }
+      state.cartItems = (nextStoreId && Array.isArray(state.cartByStoreMap[nextStoreId]))
+        ? state.cartByStoreMap[nextStoreId]
+        : [];
+      state.currentCartRequestId = null;
+    } else if (!state.selectedStoreId && nextStoreId) {
+      state.cartItems = Array.isArray(state.cartByStoreMap[nextStoreId])
+        ? state.cartByStoreMap[nextStoreId]
+        : [];
+    }
+    state.selectedStoreId = nextStoreId || null;
+  };
+
   if (urlStoreParam && state.stores.some(s => s.id === urlStoreParam)) {
+    state.pendingUrlStoreId = '';
     state.merchantStoreId = urlStoreParam;
     if (pathStoreMatch || hashStoreMatch || params.get('lock') === '1') {
       state.urlLockedStoreId = urlStoreParam;
@@ -4106,12 +4170,15 @@ function detectRouteFromUrl() {
     const st = state.stores.find(s => s.id === urlStoreParam);
     if (st) state.campus = st.campus;
     if (!path.includes('/store') && forcedMode !== 'store' && forcedMode !== 'board') {
-      state.selectedStoreId = urlStoreParam;
+      swapStudentStoreCartSafe(urlStoreParam);
     }
+  } else if (urlStoreParam) {
+    // 若雲端新店尚未同步完成，先記錄待進店 ID，待 syncCloud 載入後自動切入
+    state.pendingUrlStoreId = urlStoreParam;
   } else if (!urlStoreParam && !path.includes('/store') && forcedMode !== 'store') {
     // 若網址未帶 ?store=，則在點餐首頁顯示校區餐廳列表 (#39 支援上一頁返回列表)
     if (params.has('campus')) {
-      state.selectedStoreId = null;
+      swapStudentStoreCartSafe(null);
     }
   } else if (state.boundMerchantStoreId && state.stores.some(s => s.id === state.boundMerchantStoreId)) {
     state.merchantStoreId = state.boundMerchantStoreId;
@@ -4129,7 +4196,7 @@ function detectRouteFromUrl() {
     addOrderToMyHistory(orderToken);
   } else if (path.includes('/store') || forcedMode === 'store') {
     state.routeMode = 'store';
-  } else if (path.includes('/order') || forcedMode === 'order') {
+  } else if (path.includes('/order') || forcedMode === 'order' || urlGroupParam) {
     state.routeMode = 'order';
   } else {
     state.routeMode = 'portal';
@@ -4197,6 +4264,22 @@ function navigateToOrderTicket(orderId) {
 }
 
 function navigateToOrderMenu(storeId = null) {
+  if (!state.cartByStoreMap || typeof state.cartByStoreMap !== 'object') state.cartByStoreMap = {};
+  if (state.selectedStoreId && state.selectedStoreId !== storeId) {
+    if (Array.isArray(state.cartItems) && state.cartItems.length > 0) {
+      state.cartByStoreMap[state.selectedStoreId] = state.cartItems;
+    } else {
+      delete state.cartByStoreMap[state.selectedStoreId];
+    }
+    state.cartItems = (storeId && Array.isArray(state.cartByStoreMap[storeId]))
+      ? state.cartByStoreMap[storeId]
+      : [];
+    state.currentCartRequestId = null;
+  } else if (!state.selectedStoreId && storeId) {
+    state.cartItems = Array.isArray(state.cartByStoreMap[storeId])
+      ? state.cartByStoreMap[storeId]
+      : [];
+  }
   state.selectedStoreId = storeId;
   const qParts = [];
   if (storeId) qParts.push(`store=${encodeURIComponent(storeId)}`);
@@ -4391,9 +4474,11 @@ function initGlobalButtonFeedbackEngine() {
     const fnRef = window[fnMatch[1]];
     const isAsyncHandler = fnRef && fnRef.constructor && fnRef.constructor.name === 'AsyncFunction';
     if (isAsyncHandler) {
+      btn.dataset.autoBusy = '1';
       setButtonBusy(btn, true);
       setTimeout(() => {
-        if (btn.isConnected && btn.dataset.busy === '1') {
+        if (btn.isConnected && btn.dataset.autoBusy === '1' && btn.dataset.busy === '1') {
+          delete btn.dataset.autoBusy;
           setButtonBusy(btn, false);
         }
       }, 950);
@@ -4691,6 +4776,9 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   applyRouteView();
   updateCartUI();
+  if (typeof initGroupOrderFromUrlOrStorage === 'function') {
+    initGroupOrderFromUrlOrStorage();
+  }
   checkLineOAuthCallbackOnLoad();
   checkLinePayCallbackOnLoad();
   syncWatchedOrdersToServiceWorker(true);
@@ -4993,7 +5081,9 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
         if (isLocalMutationPending && (Number(localOrd.notifyCount) || 0) > (Number(cloudOrd.notifyCount) || 0)) {
           cloudOrd.notifyCount = localOrd.notifyCount;
         }
-        if (localOrd.paymentStatus === '已付款') {
+        const cloudPaySt = String(cloudOrd.paymentStatus || '');
+        const isCloudRefundedOrVoided = cloudPaySt.includes('退款') || cloudPaySt.includes('退單') || cloudPaySt.includes('作廢');
+        if (isLocalMutationPending && localOrd.paymentStatus === '已付款' && !isCloudRefundedOrVoided) {
           cloudOrd.paymentStatus = '已付款';
         }
         if (localOrd.createdAtTs && !cloudOrd.createdAtTs) {
@@ -5207,6 +5297,15 @@ async function syncCloud(showSuccessToast = false) {
       }
 
       enrichStoresAndAi();
+      if (state.pendingUrlStoreId && state.stores.some(s => s.id === state.pendingUrlStoreId)) {
+        const pendingSid = state.pendingUrlStoreId;
+        state.pendingUrlStoreId = '';
+        if (state.routeMode === 'order') {
+          enterStoreOrdering(pendingSid);
+        } else if (state.routeMode === 'store') {
+          state.merchantStoreId = pendingSid;
+        }
+      }
       updateHeaderMyOrdersBadge();
 
       const nextMerchantFp = (state.routeMode === 'store' && state.merchantStoreId)
@@ -5410,9 +5509,13 @@ function applyRouteView() {
     if (visibleStores.length === 1) {
       const onlyStore = visibleStores[0];
       if (state.selectedStoreId !== onlyStore.id) {
+        if (!state.cartByStoreMap || typeof state.cartByStoreMap !== 'object') state.cartByStoreMap = {};
+        if (state.selectedStoreId && Array.isArray(state.cartItems) && state.cartItems.length > 0) {
+          state.cartByStoreMap[state.selectedStoreId] = state.cartItems;
+        }
         state.selectedStoreId = onlyStore.id;
         state.campus = onlyStore.campus;
-        state.cartItems = (state.cartByStoreMap && Array.isArray(state.cartByStoreMap[onlyStore.id])) ? state.cartByStoreMap[onlyStore.id] : state.cartItems;
+        state.cartItems = (state.cartByStoreMap && Array.isArray(state.cartByStoreMap[onlyStore.id])) ? state.cartByStoreMap[onlyStore.id] : [];
         if (onlyStore.canOrderNow !== false) state.checkoutTimeMode = 'NOW';
       }
     } else if (state.selectedStoreId && !visibleStores.some(s => s.id === state.selectedStoreId)) {
@@ -5907,8 +6010,10 @@ function lockMerchantSession(customToastMsg = '') {
   state.merchantAuthToken = '';
   state.merchantSessionExpiresAt = 0;
   state.merchantAuthorizedStoreScope = '';
-  state.merchantStaffRole = 'MANAGER';
+  state.merchantStaffRole = 'STAFF';
   state.merchantStaffName = '';
+  state.tempManagerOverridePin = '';
+  state.tempManagerOverrideExpTs = 0;
   state.pinInputBuffer = '';
   try {
     sessionStorage.removeItem('mealflow_merchant_session_v13');
@@ -6026,9 +6131,8 @@ async function approveOnlinePaymentModal(storeId, amount, orderId = '') {
     btn.innerText = t('正在前往 LINE Pay...', 'Redirecting to LINE Pay...', 'LINE Pay へ移動中...', 'LINE Pay로 이동 중...');
   }
   try {
-    const cleanReturnBase = `${window.location.origin}${window.location.pathname}`;
-    const confirmUrl = `${cleanReturnBase}?lpCallback=1&store=${encodeURIComponent(storeId)}`;
-    const cancelUrl = `${cleanReturnBase}?lpCancel=1&store=${encodeURIComponent(storeId)}`;
+    const confirmUrl = `${window.location.origin}${getOrderPageUrl(`lpCallback=1&store=${encodeURIComponent(storeId)}`)}`;
+    const cancelUrl = `${window.location.origin}${getOrderPageUrl(`lpCancel=1&store=${encodeURIComponent(storeId)}`)}`;
 
     const reqRes = await fetch(GAS_URL, {
       method: 'POST',
@@ -6054,6 +6158,21 @@ async function approveOnlinePaymentModal(storeId, amount, orderId = '') {
 
     // 三-1：伺服器已預先建立 PENDING_PAYMENT 訂單；本地 localStorage 僅作輔助快取，跨 App 跳轉完全不依賴它
     if (reqData.requiresRedirect && reqData.paymentUrlWeb) {
+      let validatedPayUrl = '';
+      try {
+        const parsedPayUrl = new URL(String(reqData.paymentUrlWeb));
+        const hostLower = parsedPayUrl.hostname.toLowerCase();
+        const isTrustedLinePayHost = parsedPayUrl.protocol === 'https:' && (
+          hostLower === 'line.me' ||
+          hostLower.endsWith('.line.me') ||
+          hostLower.endsWith('.line-apps.com') ||
+          hostLower.endsWith('.naver.jp')
+        );
+        if (isTrustedLinePayHost) validatedPayUrl = parsedPayUrl.toString();
+      } catch (e) {}
+      if (!validatedPayUrl) {
+        throw new Error('偵測到非官方 LINE Pay 付款網址，已基於安全考量攔截跳轉');
+      }
       const pendingPack = {
         storeId: storeId,
         amount: Number(reqData.amount || amount) || 0,
@@ -6072,7 +6191,7 @@ async function approveOnlinePaymentModal(storeId, amount, orderId = '') {
         clearInterval(state.linePayCountdownTimer);
         state.linePayCountdownTimer = null;
       }
-      window.location.href = reqData.paymentUrlWeb;
+      window.location.href = validatedPayUrl;
       return;
     }
 
@@ -6098,12 +6217,15 @@ async function checkLinePayCallbackOnLoad() {
     const urlOrderId = String(params.get('orderId') || '').trim();
     const urlStoreId = String(params.get('store') || '').trim();
 
-    const cleanParams = new URLSearchParams(window.location.search);
-    ['lpCallback', 'lpCancel', 'transactionId', 'orderId'].forEach(k => cleanParams.delete(k));
-    const cleanUrl = window.location.pathname + (cleanParams.toString() ? '?' + cleanParams.toString() : '');
-    try { window.history.replaceState({}, '', cleanUrl); } catch (e) {}
+    const cleanLpCallbackParamsFromUrl = () => {
+      const cleanParams = new URLSearchParams(window.location.search);
+      ['lpCallback', 'lpCancel', 'transactionId', 'orderId'].forEach(k => cleanParams.delete(k));
+      const cleanUrl = window.location.pathname + (cleanParams.toString() ? '?' + cleanParams.toString() : '');
+      try { window.history.replaceState({}, '', cleanUrl); } catch (e) {}
+    };
 
     if (isLpCancel) {
+      cleanLpCallbackParamsFromUrl();
       try { localStorage.removeItem(PENDING_LINEPAY_STORAGE_KEY); } catch (e) {}
       showToast(t('您已取消 LINE Pay 付款，購物車餐點已為您保留', 'LINE Pay cancelled. Your cart has been preserved.', 'LINE Pay決済をキャンセルしました。カートは保持されています。', 'LINE Pay 결제가 취소되었습니다. 장바구니가 유지됩니다.'));
       return;
@@ -6172,6 +6294,7 @@ async function checkLinePayCallbackOnLoad() {
     }
 
     if (authOrder) {
+      cleanLpCallbackParamsFromUrl();
       try { localStorage.removeItem(PENDING_LINEPAY_STORAGE_KEY); } catch (e) {}
       state.pendingLocalOrdersMap[authOrder.orderId] = Date.now();
       const exIdx = state.orders.findIndex(x => x.orderId === authOrder.orderId);
@@ -6180,15 +6303,40 @@ async function checkLinePayCallbackOnLoad() {
       addOrderToMyHistory(authOrder.orderId);
       saveCachedOrders(state.orders);
       state.cartItems = [];
+      state.currentCartRequestId = null;
+      state.checkoutFriedBagPref = '';
+      state.checkoutCouponCode = '';
+      state.checkoutNote = '';
+      state.checkoutNeedCutlery = false;
+      state.cartStep = 1;
+      state.cartOpenNoteIdx = -1;
+      state.cartShowExtras = false;
       if (state.cartByStoreMap && resolvedStoreId) delete state.cartByStoreMap[resolvedStoreId];
+      if (typeof finalizeGroupOrderAfterCheckout === 'function') {
+        finalizeGroupOrderAfterCheckout(authOrder);
+      }
       saveStudentCartDraft();
       navigateToOrderTicket(authOrder.orderId);
       showToast(`${t(`LINE Pay 付款成功！單號 #${authOrder.pickupNumber}`, `LINE Pay settled! Pickup #${authOrder.pickupNumber}`, `LINE Pay決済完了！番号 #${authOrder.pickupNumber}`, `LINE Pay 결제 완료! 픽업번호 #${authOrder.pickupNumber}`)}`);
     }
   } catch (err) {
-    showToast(`${t('LINE Pay 回調核實異常', 'LINE Pay confirmation error', 'LINE Pay確認エラー', 'LINE Pay 승인 오류')}：${translateServerError(err.message || err)}`);
+    // 失敗時保留網址上的 lpCallback / transactionId / orderId，讓顧客重新整理即可重試補單
+    state.checkoutErrorBannerMsg = `${t('LINE Pay 回調核實異常（請重新整理頁面自動重試補單）', 'LINE Pay confirmation error (refresh to retry)')}：${translateServerError(err.message || err)}`;
+    showToast(state.checkoutErrorBannerMsg);
   }
 }
+
+window.addEventListener('pageshow', (evt) => {
+  if (evt && evt.persisted) {
+    state.isStudentSubmittingOrder = false;
+    state.lastStudentSubmitTs = 0;
+    const payBtn = document.getElementById('confirmGatewayPayBtn');
+    if (payBtn) payBtn.disabled = false;
+    if (state.pendingPaymentResolver) {
+      cancelOnlinePaymentModal();
+    }
+  }
+});
 
 function cancelOnlinePaymentModal() {
   if (state.linePayCountdownTimer) {
@@ -6421,6 +6569,12 @@ function enterStoreOrdering(storeId, autoOpenMenuId = null) {
     state.cartItems = Array.isArray(state.cartByStoreMap[storeId])
       ? state.cartByStoreMap[storeId]
       : [];
+    state.checkoutCouponCode = '';
+    state.checkoutFriedBagPref = '';
+    state.checkoutNote = '';
+    state.currentCartRequestId = null;
+    state.cartStep = 1;
+    state.cartOpenNoteIdx = -1;
   } else if (!state.selectedStoreId) {
     state.cartItems = Array.isArray(state.cartByStoreMap[storeId])
       ? state.cartByStoreMap[storeId]
@@ -6553,6 +6707,7 @@ function adjustSimpleItemInCart(itemId, delta, evt) {
     } else {
       state.cartItems.push({
         id: item.id,
+        category: item.category || '招牌主餐',
         name: item.name,
         baseName: item.name,
         basePrice: item.price,
@@ -6567,6 +6722,7 @@ function adjustSimpleItemInCart(itemId, delta, evt) {
       state.cartItems.splice(existingIdx, 1);
     }
   }
+  state.currentCartRequestId = null;
   state.checkoutErrorBannerMsg = '';
   updateCartUI();
 }
@@ -6759,7 +6915,7 @@ function renderStoreDirectoryList() {
         <div class="store-info">
           <div class="store-header-row">
             <div class="store-name">${escapeHtml(trTerm(s.name))}</div>
-            <span class="wait-pill ${waitClass}">${waitText}</span>
+            <span class="wait-pill ${waitClass}">${escapeHtml(waitText)}</span>
           </div>
           <div class="store-meta">
             ${s.rating} ・ ${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(s.category) : s.category))} ・ ${isStorePaused ? escapeHtml(liveBiz.statusLabel || t('暫停點餐與預訂', 'Ordering & pre-orders paused')) : (liveBiz.canOrderNow === false ? escapeHtml(liveBiz.statusLabel || t('開放預訂取餐', 'Pre-order open', '予約受付中', '예약 가능')) : t(`${availMenuCount} 道供應中`, `${availMenuCount} dishes`, `${availMenuCount}品提供中`, `${availMenuCount}개 메뉴`))}
@@ -7038,6 +7194,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
           <button type="button" class="in-store-ai-btn" onclick="openAiConciergeModal()">
             ${icBanner('sparkles')} <span>${t('AI 選餐助手', 'AI Concierge', 'AIメニュー提案', 'AI 메뉴 추천')}</span>
           </button>
+          ${renderInStoreGroupToggleBtnHtml(store)}
         </div>
         <div class="wait-pill-group">
           <span class="wait-pill ${isStorePausedBanner ? 'wait-paused' : (liveStoreBiz.canOrderNow === false ? 'wait-closed' : store.loadState === 'FULL' ? 'wait-full' : store.loadState === 'MODERATE' ? 'wait-mod' : 'wait-free')}">
@@ -7095,6 +7252,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
         `;
       })() : ''}
       ${memberReorderBarHtml}
+      <div id="groupOrderActiveStripMount">${typeof renderGroupOrderActiveStripHtml === 'function' ? renderGroupOrderActiveStripHtml(store) : ''}</div>
       <div style="display:flex; align-items:center; gap:12px;">
         <div class="store-avatar-lg" style="font-size:2rem; background:linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%); border:1.5px solid #FED7AA; width:54px; height:54px; border-radius:14px; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
           ${getStoreIconDisplay(store)}
@@ -7269,6 +7427,7 @@ function addSimpleItemToCart(item, isPos) {
     const store = state.stores.find(s => s.id === state.merchantStoreId);
     if (store && typeof renderPosCashierPanel === 'function') renderPosCashierPanel(store);
   } else {
+    state.currentCartRequestId = null;
     state.checkoutErrorBannerMsg = '';
     mergeOrPushCartItem(state.cartItems, newItemObj, -1);
     updateCartUI();
@@ -7301,9 +7460,17 @@ function adjustOptQtyChoice(btnEl, delta) {
   const row = btnEl && btnEl.closest ? btnEl.closest('.opt-qty-row') : null;
   if (!row) return;
   const valEl = row.querySelector('.opt-qty-val');
-  const maxQty = Math.max(1, parseInt(row.dataset.maxQty || '10', 10) || 10);
+  const maxPerChoice = Math.max(1, parseInt(row.dataset.maxQty || '5', 10) || 5);
+  const groupMax = Math.max(0, parseInt(row.dataset.groupMax || '0', 10) || 0);
   const cur = Math.max(0, parseInt(row.dataset.qty || '0', 10) || 0);
-  const next = Math.max(0, Math.min(maxQty, cur + delta));
+  let next = Math.max(0, Math.min(maxPerChoice, cur + delta));
+  if (delta > 0 && groupMax > 0 && row.dataset.group) {
+    const siblings = Array.from(document.querySelectorAll(`#optModalContent .opt-qty-row[data-group="${CSS.escape(row.dataset.group)}"]`));
+    const otherSum = siblings.reduce((s, r) => s + (r === row ? 0 : Math.max(0, parseInt(r.dataset.qty || '0', 10) || 0)), 0);
+    if (otherSum + next > groupMax) {
+      next = Math.max(cur, groupMax - otherSum);
+    }
+  }
   row.dataset.qty = String(next);
   if (valEl) valEl.textContent = String(next);
   row.classList.toggle('checked', next > 0);
@@ -7373,10 +7540,12 @@ function openOptionsModal(item, prefilledSelections = null) {
 
     let choicesHtml = '';
     if (isQty) {
+      const perChoiceCap = Math.max(1, parseInt((grp && grp.maxPerChoice) || 5, 10) || 5);
+      const effectiveRowMax = maxSel > 0 ? Math.min(maxSel, perChoiceCap) : perChoiceCap;
       choicesHtml = choicesArray.map((ch) => {
-        const initQty = ch.soldOut ? 0 : (prefilledQtyMap[ch.label] || 0);
+        const initQty = ch.soldOut ? 0 : Math.min(effectiveRowMax, prefilledQtyMap[ch.label] || 0);
         return `
-          <div class="option-label-row opt-qty-row ${initQty > 0 ? 'checked' : ''}" data-group="${escapeHtml(optName)}" data-label="${escapeHtml(ch.label)}" data-extra="${ch.extra}" data-qty="${initQty}" data-max-qty="${maxSel > 0 ? maxSel : 10}" style="${ch.soldOut ? 'opacity:0.5; background:#F1F5F9;' : ''}">
+          <div class="option-label-row opt-qty-row ${initQty > 0 ? 'checked' : ''}" data-group="${escapeHtml(optName)}" data-label="${escapeHtml(ch.label)}" data-extra="${ch.extra}" data-qty="${initQty}" data-max-qty="${effectiveRowMax}" data-group-max="${maxSel}" style="${ch.soldOut ? 'opacity:0.5; background:#F1F5F9;' : ''}">
             <div style="display:flex; align-items:center; gap:8px;">
               <span style="font-weight:750; color:var(--text-primary); ${ch.soldOut ? 'text-decoration:line-through;' : ''}">${escapeHtml(trTerm(ch.label))}</span>
               ${ch.extra > 0 ? `<span style="font-weight:800; color:var(--brand); font-size:0.84rem;">+NT$${ch.extra}/份</span>` : ''}
@@ -7411,15 +7580,18 @@ function openOptionsModal(item, prefilledSelections = null) {
                 <div class="nested-sub-group">
                   <div class="nested-sub-title">↳ ${escapeHtml(trTerm(subName))} <span style="color:var(--red); font-size:0.7rem;">*</span></div>
                   <div class="nested-sub-pills">
-                    ${subChoices.map((sch, scIdx) => {
-                      const subChecked = preSubVal ? (String(preSubVal) === sch.label) : (scIdx === 0);
-                      return `
-                        <label class="nested-sub-pill ${subChecked ? 'active' : ''}">
-                          <input type="radio" name="subopt-${gIdx}-${idx}-${sIdx}" data-sub-parent-key="${escapeHtml(`${ch.label}・${subName}`)}" data-extra="${sch.extra}" value="${escapeHtml(sch.label)}" ${subChecked ? 'checked' : ''} onchange="checkModalSelections()">
-                          <span>${escapeHtml(trTerm(sch.label))}${sch.extra > 0 ? ` +$${sch.extra}` : ''}</span>
-                        </label>
-                      `;
-                    }).join('')}
+                    ${(() => {
+                      const firstSubAvail = subChoices.findIndex(s => !s.soldOut);
+                      return subChoices.map((sch, scIdx) => {
+                        const subChecked = !sch.soldOut && (preSubVal ? (String(preSubVal) === sch.label) : (scIdx === firstSubAvail));
+                        return `
+                          <label class="nested-sub-pill ${subChecked ? 'active' : ''}" style="${sch.soldOut ? 'opacity:0.45; pointer-events:none; text-decoration:line-through;' : ''}">
+                            <input type="radio" name="subopt-${gIdx}-${idx}-${sIdx}" data-sub-parent-key="${escapeHtml(`${ch.label}・${subName}`)}" data-extra="${sch.extra}" value="${escapeHtml(sch.label)}" ${subChecked ? 'checked' : ''} ${sch.soldOut ? 'disabled' : ''} onchange="checkModalSelections()">
+                            <span>${escapeHtml(trTerm(sch.label))}${sch.extra > 0 ? ` +$${sch.extra}` : ''}${sch.soldOut ? ` (${t('售罄', 'Sold Out')})` : ''}</span>
+                          </label>
+                        `;
+                      }).join('');
+                    })()}
                   </div>
                 </div>
               `;
@@ -7520,7 +7692,13 @@ function checkModalSelections() {
     });
 
     if (isRadio) {
-      if (checkedInputs.length === 0) allRequiredChecked = false;
+      if (checkedInputs.length === 0) {
+        allRequiredChecked = false;
+        const allSoldOut = allInputs.length > 0 && allInputs.every(inp => inp.dataset.soldout === '1');
+        if (allSoldOut) {
+          constraintWarning = t(`「${cat}」選項皆已售罄，暫無法選購`, `All options in "${trTerm(cat)}" are sold out`);
+        }
+      }
     } else {
       if (minSel > 0 && checkedInputs.length < minSel) {
         allRequiredChecked = false;
@@ -7576,6 +7754,12 @@ function checkModalSelections() {
 function confirmOptionsModal() {
   const item = state.configuringItem;
   if (!item) return;
+  checkModalSelections();
+  const confirmBtn = document.getElementById('confirmOptionsBtn');
+  if (confirmBtn && confirmBtn.disabled) {
+    showToast(confirmBtn.innerText || t('請完成必選項目', 'Please complete required options'));
+    return;
+  }
 
   let extraTotal = 0;
   const selections = {};
@@ -7620,7 +7804,8 @@ function confirmOptionsModal() {
     if (Array.isArray(selections[key])) selections[key] = selections[key].join(', ');
   }
 
-  const finalPrice = Math.max(0, Number(item.price) + extraTotal);
+  const finalPrice = Math.max(0, Math.round((Number(item.price) + extraTotal) * 100) / 100);
+  if (!state.isPosConfiguring) state.currentCartRequestId = null;
   const targetCart = state.isPosConfiguring ? state.posCart : state.cartItems;
   const addQty = state.isPosConfiguring ? Math.max(1, Number(state.posQtyMultiplier) || 1) : 1;
   const currentQty = (state.editingCartIndex > -1 && targetCart[state.editingCartIndex])
@@ -7776,11 +7961,13 @@ function removeCartItem(index) {
 
 function updateCartItemNote(index, noteVal) {
   if (!state.cartItems[index]) return;
+  state.currentCartRequestId = null;
   state.cartItems[index].itemNote = String(noteVal || '').trim().slice(0, 60);
   saveStudentCartDraft();
 }
 
 function setCheckoutMode(field, val) {
+  state.currentCartRequestId = null;
   state[field] = val;
   state.checkoutErrorBannerMsg = '';
   updateCartUI();
@@ -7909,7 +8096,8 @@ function evaluateStudentPromoAndCoupon(store, cartItems, subtotal, isReserve, re
       matchedCoupon = found;
       if (String(found.type).toUpperCase() === 'PERCENT') {
         const pct = Math.min(90, Math.max(1, Number(found.value) || 10));
-        couponDiscount = Math.min(Math.max(0, subtotal - promoDiscount - comboDiscount), Math.round(subtotal * (pct / 100)));
+        const remainingBase = Math.max(0, subtotal - promoDiscount - comboDiscount);
+        couponDiscount = Math.min(remainingBase, Math.round(remainingBase * (pct / 100)));
       } else {
         couponDiscount = Math.min(Math.max(0, subtotal - promoDiscount - comboDiscount), Math.max(0, Number(found.value) || 0));
       }
@@ -8221,6 +8409,9 @@ function updateCartUI() {
     state.checkoutReserveDate = todayStr;
   }
   saveStudentCartDraft();
+  if (typeof syncMyCartToActiveGroupOrder === 'function') {
+    syncMyCartToActiveGroupOrder();
+  }
   // 三-4：局部修補卡片角標與內嵌數量，不再清空整份菜單重繪造成畫面閃爍與滾軸跳動！
   if (state.routeMode === 'order' && state.selectedStoreId) {
     patchInStoreMenuCardBadges();
@@ -8248,20 +8439,27 @@ function updateCartUI() {
   const isReserve = !isStorePausedCart && state.checkoutTimeMode === 'RESERVE';
   let reserveTimeSlots = [];
   if (isReserve) {
-    reserveTimeSlots = getValidPickupTimeSlots(state.checkoutReserveDate, store ? store.id : null);
+    const requestedDate = normalizeDateStr(state.checkoutReserveDate);
+    reserveTimeSlots = getValidPickupTimeSlots(requestedDate, store ? store.id : null);
     if (reserveTimeSlots.length === 0) {
+      const baseDateObj = new Date(requestedDate + 'T00:00:00+08:00');
       for (let off = 1; off <= 7; off++) {
-        const candidateDate = getDateOffsetStr(off);
+        const candObj = new Date(baseDateObj.getTime() + off * 86400000);
+        const candidateDate = `${candObj.getFullYear()}-${String(candObj.getMonth() + 1).padStart(2, '0')}-${String(candObj.getDate()).padStart(2, '0')}`;
         const candTimes = getValidPickupTimeSlots(candidateDate, store ? store.id : null);
         if (candTimes.length > 0) {
           state.checkoutReserveDate = candidateDate;
           reserveTimeSlots = candTimes;
+          if (state._lastAutoShiftedReserveDate !== `${requestedDate}->${candidateDate}`) {
+            state._lastAutoShiftedReserveDate = `${requestedDate}->${candidateDate}`;
+            showToast(t(`${requestedDate} 無可預訂時段，已自動切換至 ${candidateDate}`, `No slots on ${requestedDate}; switched to ${candidateDate}`));
+          }
           break;
         }
       }
     }
     if (!reserveTimeSlots.includes(state.checkoutReserveTime)) {
-      state.checkoutReserveTime = reserveTimeSlots[0] || '12:15';
+      state.checkoutReserveTime = reserveTimeSlots[0] || '';
     }
   }
 
@@ -8410,10 +8608,11 @@ function updateCartUI() {
     } else if (promoActive) {
       if (store.promoMode === 'gift' || store.promoMode === 'freebie') {
         const giftDisplayName = evalPromo.giftMenuObj ? trDishName(evalPromo.giftMenuObj) : cleanPromoText;
+        const safeGiftName = escapeHtml(giftDisplayName);
         if (evalPromo.isGiftSoldOut) {
-          promoNoticeHtml = `<div class="cart-promo-strip muted">${t(`今日贈品「${giftDisplayName}」已贈畢`, `Freebie "${giftDisplayName}" sold out`)}</div>`;
+          promoNoticeHtml = `<div class="cart-promo-strip muted">${t(`今日贈品「${safeGiftName}」已贈畢`, `Freebie "${safeGiftName}" sold out`)}</div>`;
         } else if (subtotal < minSpend) {
-          promoNoticeHtml = `<div class="cart-promo-strip hint">${t(`再差 NT$${minSpend - subtotal} 即贈「${giftDisplayName}」`, `Add NT$${minSpend - subtotal} for free "${giftDisplayName}"`)}</div>`;
+          promoNoticeHtml = `<div class="cart-promo-strip hint">${t(`再差 NT$${minSpend - subtotal} 即贈「${safeGiftName}」`, `Add NT$${minSpend - subtotal} for free "${safeGiftName}"`)}</div>`;
         } else {
           promoNoticeHtml = `
             <label class="cart-promo-gift-row">
@@ -8786,6 +8985,78 @@ async function submitStudentCartOrder() {
     }
 
     const isReserve = state.checkoutTimeMode === 'RESERVE';
+    if (!isReserve && store.canOrderNow === false) {
+      state.checkoutTimeMode = 'RESERVE';
+      state.cartStep = 2;
+      state.checkoutErrorBannerMsg = `「${store.name}」目前非即點營業時段，已為您切換為預訂取餐，請確認取餐日期與時段後再送出。`;
+      unlockSubmitBtnOnError();
+      updateCartUI();
+      return;
+    }
+
+    if (isReserve) {
+      const validSlotsNow = getValidPickupTimeSlots(state.checkoutReserveDate, store.id);
+      if (validSlotsNow.length === 0 || !validSlotsNow.includes(state.checkoutReserveTime)) {
+        state.cartStep = 2;
+        state.checkoutErrorBannerMsg = '所選預訂日期／時段目前已額滿或公休，請重新選擇可用取餐時段。';
+        unlockSubmitBtnOnError();
+        updateCartUI();
+        return;
+      }
+    }
+
+    // 送單前以最新雲端菜單核對品項存在、未售罄、庫存與規格未售罄，並更新最新價格
+    const liveMenus = Array.isArray(store.menus) ? store.menus : [];
+    const itemQtyTotals = {};
+    for (let ci = 0; ci < state.cartItems.length; ci++) {
+      const cItem = state.cartItems[ci];
+      const liveM = liveMenus.find(m => String(m.id) === String(cItem.id))
+        || liveMenus.find(m => cItem.category && String(m.category) === String(cItem.category) && String(m.name) === String(cItem.baseName || cItem.name))
+        || liveMenus.find(m => String(m.name) === String(cItem.baseName || cItem.name));
+      if (!liveM) {
+        state.cartStep = 1;
+        state.checkoutErrorBannerMsg = `品項「${cItem.baseName || cItem.name}」已下架，請先從購物車移除後再送出。`;
+        unlockSubmitBtnOnError();
+        updateCartUI();
+        return;
+      }
+      if (liveM.soldOut) {
+        state.cartStep = 1;
+        state.checkoutErrorBannerMsg = `品項「${liveM.name}」剛剛已售罄，請先移除或更換其他餐點。`;
+        unlockSubmitBtnOnError();
+        updateCartUI();
+        return;
+      }
+      const q = Math.max(1, Number(cItem.qty) || 1);
+      itemQtyTotals[liveM.id] = (itemQtyTotals[liveM.id] || 0) + q;
+      if (liveM.dailyLimit > 0 && liveM.remainingToday !== undefined && itemQtyTotals[liveM.id] > Number(liveM.remainingToday)) {
+        state.cartStep = 1;
+        state.checkoutErrorBannerMsg = `品項「${liveM.name}」今日剩餘數量不足（剩餘 ${Math.max(0, Number(liveM.remainingToday))} 份），請調整份數。`;
+        unlockSubmitBtnOnError();
+        updateCartUI();
+        return;
+      }
+      // 檢查已選規格是否剛剛售罄
+      if (liveM.options && cItem.selections) {
+        for (const [optKey, optVal] of Object.entries(cItem.selections)) {
+          const grp = liveM.options[optKey];
+          if (!grp) continue;
+          const choices = (Array.isArray(grp.choices) ? grp.choices : (Array.isArray(grp) ? grp : [])).map(normalizeChoiceSpec);
+          const chosenTokens = Array.isArray(optVal) ? optVal : String(optVal || '').split(',').map(s => s.replace(/\s*[×x]\s*\d+$/i, '').trim()).filter(Boolean);
+          for (const tok of chosenTokens) {
+            const matchedChoice = choices.find(ch => ch.label === tok);
+            if (matchedChoice && matchedChoice.soldOut) {
+              state.cartStep = 1;
+              state.checkoutErrorBannerMsg = `「${liveM.name}」的配料／規格「${tok}」已售罄，請點擊「改規格」重新選擇。`;
+              unlockSubmitBtnOnError();
+              updateCartUI();
+              return;
+            }
+          }
+        }
+      }
+    }
+
     const isCashOrder = state.checkoutPayMethod === '現場櫃檯付現';
     const cleanPhone = (state.checkoutPhone || '').replace(/\D/g, '');
     const cleanTaxId = (state.checkoutTaxId || '').replace(/\D/g, '');
@@ -8879,7 +9150,7 @@ async function submitStudentCartOrder() {
       orderDraft.transactionId = payRes.transactionId;
     }
 
-    const res = await fetch(GAS_URL, {
+    const data = await fetchJsonWithTimeout(GAS_URL, {
       method: 'POST',
       mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -8887,8 +9158,7 @@ async function submitStudentCartOrder() {
         action: 'submitOrder',
         ...orderDraft
       })
-    });
-    const data = await res.json();
+    }, 25000);
     if (!data || !data.success || !data.order) {
       throw new Error((data && data.message) || '送出訂單失敗，請稍後再試');
     }
@@ -8901,14 +9171,20 @@ async function submitStudentCartOrder() {
     addOrderToMyHistory(savedOrder.orderId);
     saveCachedOrders(state.orders);
 
-    // 成功：先清空購物車與請求碼並跳轉取餐單（跳轉完成前絕不恢復按鈕）
+    // 成功：先清空購物車、備註、優惠碼與請求碼並跳轉取餐單（跳轉完成前絕不恢復按鈕）
     state.currentCartRequestId = null;
     state.cartItems = [];
     state.checkoutFriedBagPref = '';
+    state.checkoutNote = '';
+    state.checkoutCouponCode = '';
+    state.checkoutNeedCutlery = false;
     state.cartStep = 1;
     state.cartOpenNoteIdx = -1;
     state.cartShowExtras = false;
     if (state.cartByStoreMap && store.id) delete state.cartByStoreMap[store.id];
+    if (typeof finalizeGroupOrderAfterCheckout === 'function') {
+      finalizeGroupOrderAfterCheckout(savedOrder);
+    }
     saveStudentCartDraft();
     closeCartModal();
     navigateToOrderTicket(savedOrder.orderId);
@@ -9278,7 +9554,7 @@ function renderAiChatRoom(isLoading = false) {
     <div class="chat-msg-row assistant">
       <div class="chat-bubble" style="display:flex; align-items:center; gap:8px; color:#4338CA; font-weight:800;">
         <span class="sync-dot syncing" style="width:9px; height:9px;"></span>
-        <span>${t(`正在分析「${state.campus}」營業中店家佇列與供應中菜單...`, `Analyzing live wait times and in-stock menus...`, `リアルタイムの待ち時間と提供中メニューを分析中...`, `실시간 대기 시간과 주문 가능한 메뉴를 분석 중...`)}</span>
+        <span>${t(`正在分析「${escapeHtml(state.campus)}」營業中店家佇列與供應中菜單...`, `Analyzing live wait times and in-stock menus...`, `リアルタイムの待ち時間と提供中メニューを分析中...`, `실시간 대기 시간과 주문 가능한 메뉴를 분석 중...`)}</span>
       </div>
     </div>
   ` : '';
@@ -9366,34 +9642,72 @@ function reorderFromTicket(orderId) {
     return;
   }
 
-  const validItems = (Array.isArray(o.structuredItems) ? o.structuredItems : [])
+  const liveMenus = Array.isArray(store.menus) ? store.menus : [];
+  const skippedNames = [];
+  const validItems = [];
+  (Array.isArray(o.structuredItems) ? o.structuredItems : [])
     .filter(it => !it.isGift && Number(it.price) > 0)
-    .map(it => ({
-      id: it.id,
-      name: it.baseName || it.name,
-      baseName: it.baseName || it.name,
-      basePrice: it.price,
-      price: it.price,
-      qty: Number(it.qty) || 1,
-      selections: it.selections || {}
-    }));
+    .forEach(it => {
+      const liveM = liveMenus.find(m => String(m.id) === String(it.id))
+        || liveMenus.find(m => it.category && String(m.category) === String(it.category) && String(m.name) === String(it.baseName || it.name))
+        || liveMenus.find(m => String(m.name) === String(it.baseName || it.name));
+      if (!liveM || liveM.soldOut) {
+        skippedNames.push(it.baseName || it.name || '已下架餐點');
+        return;
+      }
+      // 重新依最新菜單單價與已選規格加價計算，避免沿用過期歷史價格
+      let liveExtra = 0;
+      const sels = it.selections || {};
+      if (liveM.options && typeof liveM.options === 'object') {
+        Object.entries(sels).forEach(([k, v]) => {
+          const grp = liveM.options[k];
+          if (!grp) return;
+          const choices = (Array.isArray(grp.choices) ? grp.choices : (Array.isArray(grp) ? grp : [])).map(normalizeChoiceSpec);
+          const parts = Array.isArray(v) ? v : String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+          parts.forEach(p => {
+            const qm = p.match(/^(.+?)\s*[×x]\s*(\d+)$/i);
+            const lbl = qm ? qm[1].trim() : p;
+            const q = qm ? Math.max(1, parseInt(qm[2], 10) || 1) : 1;
+            const matched = choices.find(c => c.label === lbl);
+            if (matched) liveExtra += matched.extra * q;
+          });
+        });
+      }
+      const livePrice = Math.max(0, Number(liveM.price) + liveExtra);
+      validItems.push({
+        id: liveM.id,
+        category: liveM.category || it.category || '招牌主餐',
+        name: liveM.name,
+        baseName: liveM.name,
+        basePrice: Number(liveM.price),
+        price: livePrice,
+        qty: Math.max(1, Number(it.qty) || 1),
+        selections: { ...sels },
+        itemNote: String(it.itemNote || '').trim()
+      });
+    });
 
   if (validItems.length === 0) {
-    navigateToOrderMenu();
+    showToast('原訂單品項目前已全數售罄或下架，已帶您返回菜單重新選購');
+    navigateToOrderMenu(store.id);
     return;
   }
 
   state.campus = store.campus;
+  if (!state.cartByStoreMap || typeof state.cartByStoreMap !== 'object') state.cartByStoreMap = {};
+  state.cartByStoreMap[store.id] = validItems;
   state.selectedStoreId = store.id;
   state.cartItems = validItems;
-  state.checkoutDineType = o.dineType || '外帶自取';
+  state.currentCartRequestId = null;
+  state.checkoutDineType = o.dineType || '內用自取';
   state.checkoutNeedCutlery = Boolean(o.needCutlery);
   saveStudentCartDraft();
-  navigateToOrderMenu();
+  navigateToOrderMenu(store.id);
   setTimeout(() => {
     updateCartUI();
     openCartModal();
-    showToast(`已將訂單 #${o.pickupNumber} 的餐點一鍵加回購物車！`);
+    const skipHint = skippedNames.length > 0 ? `（略過已售罄／下架：${skippedNames.join('、')}）` : '';
+    showToast(`已將訂單 #${o.pickupNumber} 的餐點一鍵加回購物車！${skipHint}`);
   }, 120);
 }
 
@@ -9505,7 +9819,7 @@ function renderSingleTicketView() {
   const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
   const itemsHtml = items.map(i => {
     const selStr = i.selections && Object.keys(i.selections).length > 0
-      ? ` <small style="color:var(--text-secondary); font-weight:700;">(${Object.entries(i.selections).map(([k, v]) => `${trTerm(k)}:${trTerm(v)}`).join(', ')})</small>`
+      ? ` <small style="color:var(--text-secondary); font-weight:700;">(${Object.entries(i.selections).map(([k, v]) => `${escapeHtml(trTerm(k))}:${escapeHtml(trTerm(v))}`).join(', ')})</small>`
       : '';
     const itemNoteHtml = i.itemNote
       ? `<div style="font-size:0.76rem; color:var(--indigo); font-weight:800; margin-top:2px;">${escapeHtml(i.itemNote)}</div>`
@@ -9633,7 +9947,7 @@ function renderSingleTicketView() {
             <div style="font-size:0.86rem; font-weight:950; color:#92400E;">${t('防漏單必開：啟用取餐背景通知與震動', 'Enable background pickup alerts', 'バックグラウンド通知・バイブを有効化', '백그라운드 픽업 알림 및 진동 켜기')}</div>
             <div style="font-size:0.75rem; color:#B45309; font-weight:700; margin-top:2px;">${t('開啟後即使切換 App 或鎖屏，餐點做好時手機會立刻通知提醒（預設不播語音，不打擾上課）。', 'Get instant alerts even when screen is off (silent-safe by default).', '画面オフでも出来上がり時に通知されます（標準では音声なし）。', '화면이 꺼져 있어도 준비 완료 시 즉시 알림을 받습니다.')}</div>
           </div>
-          <button type="button" onclick="requestBrowserNotificationPermission(); renderSingleTicketView(${escapeJsAttr(o.orderId)});" style="border:none; background:#D97706; color:#FFFFFF; padding:9px 16px; border-radius:999px; font-size:0.82rem; font-weight:950; cursor:pointer; white-space:nowrap; box-shadow:0 3px 10px rgba(217,119,6,0.3);">
+          <button type="button" onclick="Promise.resolve(requestBrowserNotificationPermission()).finally(() => renderSingleTicketView());" style="border:none; background:#D97706; color:#FFFFFF; padding:9px 16px; border-radius:999px; font-size:0.82rem; font-weight:950; cursor:pointer; white-space:nowrap; box-shadow:0 3px 10px rgba(217,119,6,0.3);">
  ${t('一鍵開啟取餐提醒', 'Enable Alerts', '通知を有効にする', '알림 켜기')}
           </button>
         </div>
@@ -9692,7 +10006,7 @@ function renderSingleTicketView() {
 
       ${isReady ? `
         <div style="margin-top:12px; background:#ECFDF5; border:1.5px solid #10B981; color:#065F46; padding:12px; border-radius:12px; font-weight:800; font-size:0.9rem;">
- ${t(`櫃檯已叫號！請出示下方 QR Code 或核銷碼 ${verCodeDisplay} 領取餐點。`, `Counter called your order! Show QR or code ${verCodeDisplay} to pick up.`, `呼出されました！QRコードまたは認証コード ${verCodeDisplay} をご提示ください。`, `호출되었습니다! QR 코드 또는 인증코드 ${verCodeDisplay}를 제시하여 픽업하세요.`)}
+ ${t(`櫃檯已叫號！請出示下方 QR Code 或核銷碼 ${escapeHtml(verCodeDisplay)} 領取餐點。`, `Counter called your order! Show QR or code ${escapeHtml(verCodeDisplay)} to pick up.`, `呼出されました！QRコードまたは認証コード ${escapeHtml(verCodeDisplay)} をご提示ください。`, `호출되었습니다! QR 코드 또는 인증코드 ${escapeHtml(verCodeDisplay)}를 제시하여 픽업하세요.`)}
         </div>
       ` : ''}
 
@@ -9753,6 +10067,18 @@ function renderSingleTicketView() {
             <span>+NT$ ${o.cutleryFee}</span>
           </div>
         ` : ''}
+        ${Number(o.takeoutFee) > 0 ? `
+          <div style="display:flex; justify-content:space-between; padding-top:6px; font-size:0.84rem; color:var(--text-secondary);">
+            <span>${t('外帶包裝盒費', 'Takeout Container Fee', 'テイクアウト容器代', '포장 용기비')}</span>
+            <span>+NT$ ${Number(o.takeoutFee)}</span>
+          </div>
+        ` : ''}
+        ${Number(o.serviceFee) > 0 ? `
+          <div style="display:flex; justify-content:space-between; padding-top:6px; font-size:0.84rem; color:var(--text-secondary);">
+            <span>${t('服務費', 'Service Charge', 'サービス料', '서비스 요금')}</span>
+            <span>+NT$ ${Number(o.serviceFee)}</span>
+          </div>
+        ` : ''}
         ${o.discount > 0 ? `
           <div style="display:flex; justify-content:space-between; padding-top:6px; font-size:0.84rem; color:var(--green); font-weight:700;">
             <span>${t('優惠折抵', 'Promo Discount', '割引', '할인')}</span>
@@ -9773,6 +10099,8 @@ function renderSingleTicketView() {
  ${t('取餐時段', 'Pickup Slot', '受取時間', '픽업 시간')}：${escapeHtml(o.isReservation ? `${o.pickupDate} ${o.pickupTime}` : t('立即製作', 'Make Now', '今すぐ調理', '바로 조리'))}
         </div>
       </div>
+
+      ${typeof renderTicketGroupSplitCardHtml === 'function' ? renderTicketGroupSplitCardHtml(o) : ''}
 
       <div style="display:flex; align-items:center; justify-content:center; gap:18px; background:#FFFFFF; border:1.5px solid #CBD5E1; border-radius:14px; padding:16px; margin-bottom:16px; flex-wrap:wrap;">
         <div class="svg-qr-box" title="ISO/IEC 18004 QR Code">${inlineQrSvg}</div>
@@ -9837,8 +10165,25 @@ function initMealFlowFirestore() {
   }
 }
 
-function stopStudentOrderFirestoreWatch() {
+function stopStudentOrderFirestoreWatch(specificOrderId = '') {
   const rt = window.__mfRealtimeState;
+  if (!rt.studentUnsubsMap) rt.studentUnsubsMap = {};
+  if (specificOrderId) {
+    const u = rt.studentUnsubsMap[specificOrderId];
+    if (u) {
+      try { u(); } catch (e) {}
+      delete rt.studentUnsubsMap[specificOrderId];
+    }
+    if (rt.studentWatchedOrderId === specificOrderId) {
+      rt.studentWatchedOrderId = Object.keys(rt.studentUnsubsMap)[0] || '';
+      rt.studentUnsub = rt.studentWatchedOrderId ? rt.studentUnsubsMap[rt.studentWatchedOrderId] : null;
+    }
+    return;
+  }
+  Object.values(rt.studentUnsubsMap).forEach(u => {
+    try { if (typeof u === 'function') u(); } catch (e) {}
+  });
+  rt.studentUnsubsMap = {};
   if (rt.studentUnsub) {
     try { rt.studentUnsub(); } catch (e) {}
     rt.studentUnsub = null;
@@ -9846,63 +10191,84 @@ function stopStudentOrderFirestoreWatch() {
   rt.studentWatchedOrderId = '';
 }
 
-function startStudentOrderFirestoreWatch(orderId) {
-  const cleanId = String(orderId || '').trim();
+function startStudentOrdersFirestoreWatch(orderIdsList) {
   const rt = window.__mfRealtimeState;
-  if (!cleanId) {
+  if (!rt.studentUnsubsMap) rt.studentUnsubsMap = {};
+  const desiredIds = Array.from(new Set((Array.isArray(orderIdsList) ? orderIdsList : [orderIdsList]).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 6);
+  if (desiredIds.length === 0) {
     stopStudentOrderFirestoreWatch();
     return;
   }
-  if (rt.studentWatchedOrderId === cleanId && rt.studentUnsub) return;
+  const desiredSet = new Set(desiredIds);
+  Object.keys(rt.studentUnsubsMap).forEach(existingId => {
+    if (!desiredSet.has(existingId)) {
+      stopStudentOrderFirestoreWatch(existingId);
+    }
+  });
 
-  stopStudentOrderFirestoreWatch();
   const db = initMealFlowFirestore();
   if (!db) return;
 
-  rt.studentWatchedOrderId = cleanId;
-  rt.studentUnsub = db.collection('order_status').doc(cleanId).onSnapshot(
-    (snap) => {
-      if (!snap || !snap.exists) return;
-      const d = snap.data() || {};
-      const idx = state.orders.findIndex(o => String(o.orderId) === cleanId);
-      if (idx >= 0) {
-        const cur = state.orders[idx];
-        const nextStatus = d.status || cur.status;
-        const nextNotify = Number(d.notifyCount ?? cur.notifyCount ?? 0);
-        const changed = (
-          cur.status !== nextStatus ||
-          cur.paymentStatus !== (d.paymentStatus || cur.paymentStatus) ||
-          Number(cur.notifyCount || 0) !== nextNotify
-        );
-        state.orders[idx] = {
-          ...cur,
-          status: nextStatus,
-          paymentStatus: d.paymentStatus || cur.paymentStatus,
-          notifyCount: nextNotify,
-          readyAtTs: Number(d.readyAtTs || cur.readyAtTs || 0),
-          lastCalledAtTs: Number(d.lastCalledAtTs || cur.lastCalledAtTs || 0)
-        };
-        saveCachedOrders(state.orders);
-        checkAndAlertWatchedStudentOrders();
-        updateHeaderMyOrdersBadge();
-        if (changed) {
-          if (state.routeMode === 'ticket' && state.trackingOrderId === cleanId) {
-            renderSingleTicketView();
-          } else if (state.routeMode === 'order') {
-            renderStudentOrderExperience();
+  desiredIds.forEach(cleanId => {
+    if (rt.studentUnsubsMap[cleanId]) return;
+    const unsub = db.collection('order_status').doc(cleanId).onSnapshot(
+      (snap) => {
+        if (!snap || !snap.exists) return;
+        const d = snap.data() || {};
+        const idx = state.orders.findIndex(o => String(o.orderId) === cleanId);
+        if (idx >= 0) {
+          const cur = state.orders[idx];
+          const nextStatus = d.status || cur.status;
+          const nextPayStatus = d.paymentStatus || cur.paymentStatus;
+          const nextNotify = Number(d.notifyCount ?? cur.notifyCount ?? 0);
+          const changed = (
+            cur.status !== nextStatus ||
+            cur.paymentStatus !== nextPayStatus ||
+            Number(cur.notifyCount || 0) !== nextNotify ||
+            (d.merchantMessage && d.merchantMessage !== cur.merchantMessage)
+          );
+          const mergedOrd = sanitizeIncomingOrder({
+            ...cur,
+            status: nextStatus,
+            paymentStatus: nextPayStatus,
+            notifyCount: nextNotify,
+            readyAtTs: Number(d.readyAtTs || cur.readyAtTs || 0),
+            lastCalledAtTs: Number(d.lastCalledAtTs || cur.lastCalledAtTs || 0),
+            merchantMessage: d.merchantMessage !== undefined ? d.merchantMessage : cur.merchantMessage,
+            merchantMessages: Array.isArray(d.merchantMessages) ? d.merchantMessages : cur.merchantMessages,
+            statusTimeline: Array.isArray(d.statusTimeline) ? d.statusTimeline : cur.statusTimeline
+          });
+          state.orders[idx] = mergedOrd;
+          saveCachedOrders(state.orders);
+          checkAndAlertWatchedStudentOrders();
+          updateHeaderMyOrdersBadge();
+          if (changed) {
+            if (state.routeMode === 'ticket' && state.trackingOrderId === cleanId) {
+              renderSingleTicketView();
+            } else if (state.routeMode === 'order') {
+              renderActiveOrderFloatingBanner();
+            }
           }
-        }
-      } else {
-        // 本機尚未快取此訂單明細時，立即補查完整訂單
-        if (typeof tryAutoFetchMissingOrderById === 'function') {
+          // 訂單進入終態後自動取消監聽，避免洩漏連線
+          if (nextStatus === '已完成' || String(nextStatus).includes('已取消')) {
+            stopStudentOrderFirestoreWatch(cleanId);
+          }
+        } else if (typeof tryAutoFetchMissingOrderById === 'function') {
           tryAutoFetchMissingOrderById(cleanId);
         }
+      },
+      (err) => {
+        console.warn('[MealFlow Firestore] order_status listener error:', err);
       }
-    },
-    (err) => {
-      console.warn('[MealFlow Firestore] order_status listener error:', err);
-    }
-  );
+    );
+    rt.studentUnsubsMap[cleanId] = unsub;
+  });
+  rt.studentWatchedOrderId = desiredIds[0] || '';
+  rt.studentUnsub = rt.studentWatchedOrderId ? rt.studentUnsubsMap[rt.studentWatchedOrderId] : null;
+}
+
+function startStudentOrderFirestoreWatch(orderId) {
+  startStudentOrdersFirestoreWatch(orderId ? [orderId] : []);
 }
 
 function stopMerchantLiveOrdersFirestoreWatch() {
@@ -9940,9 +10306,24 @@ function startMerchantLiveOrdersFirestoreWatch(storeId) {
         const oid = String(docData.orderId || change.doc.id || '').trim();
         if (!oid) return;
 
+        const hasPendingOfflineMut = Array.isArray(state.pendingOrderMutationsQueue) && state.pendingOrderMutationsQueue.some(m => String(m.orderId) === oid);
+        const isLocallyMutating = Boolean((state.mutatingOrderIds && state.mutatingOrderIds[oid]) || hasPendingOfflineMut);
+
         if (change.type === 'removed') {
-          // 訂單已完成或取消被移出 live_orders；下一次保底 syncCloud 會同步最終歷史狀態
+          // 訂單已完成或取消被移出 live_orders；若未在本地操作中則標記等待下次同步並更新畫面
+          const remIdx = state.orders.findIndex(o => String(o.orderId) === oid);
+          if (remIdx >= 0 && !isLocallyMutating) {
+            const curSt = String(state.orders[remIdx].status || '');
+            if (curSt === '製作中' || curSt === '可取餐') {
+              state.orders[remIdx] = { ...state.orders[remIdx], status: '已完成' };
+              if (typeof syncMutatedOrderAcrossCaches === 'function') syncMutatedOrderAcrossCaches(state.orders[remIdx]);
+            }
+          }
           anyChanged = true;
+          return;
+        }
+
+        if (isLocallyMutating) {
           return;
         }
 
@@ -9953,15 +10334,16 @@ function startMerchantLiveOrdersFirestoreWatch(storeId) {
             : JSON.parse(docData.itemsJson || '[]');
         } catch (e) {}
 
-        const incomingOrder = {
+        const incomingOrder = sanitizeIncomingOrder({
           ...docData,
           orderId: oid,
           structuredItems
-        };
+        });
 
         const idx = state.orders.findIndex(o => String(o.orderId) === oid);
         if (idx >= 0) {
-          state.orders[idx] = { ...state.orders[idx], ...incomingOrder };
+          state.orders[idx] = sanitizeIncomingOrder({ ...state.orders[idx], ...incomingOrder });
+          if (typeof syncMutatedOrderAcrossCaches === 'function') syncMutatedOrderAcrossCaches(state.orders[idx]);
         } else {
           state.orders.unshift(incomingOrder);
         }
@@ -10017,12 +10399,30 @@ function syncMealFlowRealtimeSubscriptions() {
     return;
   }
 
-  // 1. 學生憑證頁 / 追蹤單：監聽單一 order_status/{orderId}
-  const activeStudentOrderId = state.routeMode === 'ticket'
-    ? state.trackingOrderId
-    : (state.routeMode === 'order' ? (state.myCreatedOrderId || '') : '');
-  if (activeStudentOrderId) {
-    startStudentOrderFirestoreWatch(activeStudentOrderId);
+  // 1. 學生憑證頁 / 追蹤單：同時監聽所有尚未完結的活躍訂單（最多 6 筆），避免多筆訂單時漏追或重開分頁失聯
+  const activeStudentOrderIds = [];
+  if (state.routeMode === 'ticket' && state.trackingOrderId) {
+    activeStudentOrderIds.push(state.trackingOrderId);
+  }
+  if (state.routeMode === 'order' || state.routeMode === 'ticket') {
+    const trackedList = typeof getMyTrackedOrdersList === 'function' ? getMyTrackedOrdersList() : [];
+    trackedList.forEach(ord => {
+      if (!ord || !ord.orderId) return;
+      const st = String(ord.status || '');
+      if (st !== '已完成' && !st.includes('已取消')) {
+        activeStudentOrderIds.push(ord.orderId);
+      }
+    });
+    if (state.myCreatedOrderId && !activeStudentOrderIds.includes(state.myCreatedOrderId)) {
+      const myOrd = state.orders.find(o => o.orderId === state.myCreatedOrderId);
+      const st = myOrd ? String(myOrd.status || '') : '';
+      if (!myOrd || (st !== '已完成' && !st.includes('已取消'))) {
+        activeStudentOrderIds.push(state.myCreatedOrderId);
+      }
+    }
+  }
+  if (activeStudentOrderIds.length > 0) {
+    startStudentOrdersFirestoreWatch(activeStudentOrderIds);
   } else {
     stopStudentOrderFirestoreWatch();
   }
@@ -10032,5 +10432,1379 @@ function syncMealFlowRealtimeSubscriptions() {
     startMerchantLiveOrdersFirestoreWatch(state.merchantStoreId || 'S01');
   } else {
     stopMerchantLiveOrdersFirestoreWatch();
+  }
+}
+
+
+// ==================== 8. 揪團訂餐系統 (Group Ordering — 支援多人即時同步、代點切換、分帳試算、QR 邀約與合併結帳) ====================
+const GROUP_ORDER_ACTIVE_KEY = 'mealflow_active_group_order_v1';
+const GROUP_ORDER_NICKNAME_KEY = 'mealflow_group_nickname_v1';
+const GROUP_ORDER_ROOM_PREFIX = 'mealflow_group_room_v1_';
+const GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX = 'mealflow_group_split_snap_v1_';
+
+let __mfGroupFirestoreUnsub = null;
+let __mfGroupBroadcastChannel = null;
+let __mfGroupStorageListenerBound = false;
+
+function getSavedGroupNickname() {
+  try {
+    const saved = localStorage.getItem(GROUP_ORDER_NICKNAME_KEY);
+    if (saved && saved.trim()) return saved.trim().slice(0, 16);
+  } catch (e) {}
+  if (state.lineProfile && state.lineProfile.lineDisplayName) {
+    return String(state.lineProfile.lineDisplayName).trim().slice(0, 16);
+  }
+  return '';
+}
+
+function saveGroupNickname(name) {
+  const clean = String(name || '').trim().slice(0, 16);
+  if (!clean) return;
+  try { localStorage.setItem(GROUP_ORDER_NICKNAME_KEY, clean); } catch (e) {}
+}
+
+function generateGroupRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return 'MFG-' + suffix;
+}
+
+function encodeGroupPayloadBase64Url(obj) {
+  try {
+    const json = JSON.stringify(obj);
+    const bytes = new TextEncoder().encode(json);
+    let bin = '';
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  } catch (e) {
+    return '';
+  }
+}
+
+function decodeGroupPayloadBase64Url(str) {
+  try {
+    let b64 = String(str || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const json = new TextDecoder().decode(bytes);
+    return JSON.parse(json);
+  } catch (e) {
+    return null;
+  }
+}
+
+function getActiveGroupOrderForStore(storeId) {
+  const g = state.groupOrder;
+  if (!g || !g.roomCode) return null;
+  if (storeId && String(g.storeId) !== String(storeId)) return null;
+  return g;
+}
+
+function getGroupOrderSummaryStats(group) {
+  const membersMap = (group && group.members && typeof group.members === 'object') ? group.members : {};
+  const memberList = Object.values(membersMap).filter(m => m && m.memberId);
+  let totalItems = 0;
+  let totalAmount = 0;
+  let orderedMemberCount = 0;
+  memberList.forEach(m => {
+    const items = Array.isArray(m.items) ? m.items : [];
+    const qtySum = items.reduce((s, it) => s + Math.max(1, Number(it.qty) || 1), 0);
+    const amtSum = items.reduce((s, it) => s + (Number(it.price) || 0) * Math.max(1, Number(it.qty) || 1), 0);
+    totalItems += qtySum;
+    totalAmount += amtSum;
+    if (qtySum > 0) orderedMemberCount++;
+  });
+  return {
+    memberList,
+    memberCount: memberList.length,
+    orderedMemberCount,
+    totalItems,
+    totalAmount
+  };
+}
+
+function calcGroupSplitBreakdown(group, store) {
+  const stats = getGroupOrderSummaryStats(group);
+  const allMergedItems = [];
+  stats.memberList.forEach(m => {
+    (Array.isArray(m.items) ? m.items : []).forEach(it => allMergedItems.push(it));
+  });
+  const evalPromo = (store && typeof evaluateStudentPromoAndCoupon === 'function')
+    ? evaluateStudentPromoAndCoupon(store, allMergedItems, stats.totalAmount, state.checkoutTimeMode === 'RESERVE', state.checkoutReserveTime)
+    : { promoDiscount: 0, comboDiscount: 0, couponDiscount: 0 };
+  const totalDiscount = Math.min(stats.totalAmount, (evalPromo.promoDiscount || 0) + (evalPromo.comboDiscount || 0) + (evalPromo.couponDiscount || 0));
+  const netGroupTotal = Math.max(0, stats.totalAmount - totalDiscount);
+
+  let allocatedDiscount = 0;
+  const rows = stats.memberList.map((m, idx) => {
+    const items = Array.isArray(m.items) ? m.items : [];
+    const sub = items.reduce((s, it) => s + (Number(it.price) || 0) * Math.max(1, Number(it.qty) || 1), 0);
+    const qty = items.reduce((s, it) => s + Math.max(1, Number(it.qty) || 1), 0);
+    let shareDisc = 0;
+    if (totalDiscount > 0 && stats.totalAmount > 0 && sub > 0) {
+      shareDisc = (idx === stats.memberList.length - 1)
+        ? Math.max(0, totalDiscount - allocatedDiscount)
+        : Math.round(totalDiscount * (sub / stats.totalAmount));
+      shareDisc = Math.min(sub, shareDisc);
+      allocatedDiscount += shareDisc;
+    }
+    return {
+      memberId: m.memberId,
+      name: m.name || '團員',
+      isHost: Boolean(m.isHost),
+      items,
+      qty,
+      subtotal: sub,
+      discountShare: shareDisc,
+      estimatedPay: Math.max(0, sub - shareDisc)
+    };
+  });
+
+  return {
+    ...stats,
+    totalDiscount,
+    netGroupTotal,
+    rows
+  };
+}
+
+function persistGroupOrderState(broadcast = true) {
+  const g = state.groupOrder;
+  try {
+    if (!g) {
+      localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY);
+      return;
+    }
+    localStorage.setItem(GROUP_ORDER_ACTIVE_KEY, JSON.stringify({
+      roomCode: g.roomCode,
+      storeId: g.storeId,
+      storeName: g.storeName,
+      title: g.title,
+      myMemberId: g.myMemberId,
+      activeOrderingMemberId: g.activeOrderingMemberId || g.myMemberId,
+      myNickname: g.myNickname,
+      isHost: Boolean(g.isHost),
+      syncMode: g.syncMode || 'LINK_SYNC',
+      status: g.status || 'OPEN',
+      members: g.members || {},
+      updatedAt: Date.now()
+    }));
+    localStorage.setItem(GROUP_ORDER_ROOM_PREFIX + g.roomCode, JSON.stringify({
+      roomCode: g.roomCode,
+      storeId: g.storeId,
+      storeName: g.storeName,
+      title: g.title || '',
+      hostMemberId: g.hostMemberId || (g.isHost ? g.myMemberId : ''),
+      status: g.status || 'OPEN',
+      submittedOrderId: g.submittedOrderId || '',
+      submittedPickupNumber: g.submittedPickupNumber || '',
+      members: g.members || {},
+      updatedAt: Date.now()
+    }));
+  } catch (e) {}
+
+  if (broadcast && g) {
+    try {
+      if (!__mfGroupBroadcastChannel && typeof BroadcastChannel !== 'undefined') {
+        __mfGroupBroadcastChannel = new BroadcastChannel('mealflow_group_orders_v1');
+        __mfGroupBroadcastChannel.onmessage = (evt) => {
+          handleIncomingGroupSyncPayload(evt && evt.data);
+        };
+      }
+      if (__mfGroupBroadcastChannel) {
+        __mfGroupBroadcastChannel.postMessage({
+          type: 'GROUP_ROOM_SYNC',
+          roomCode: g.roomCode,
+          room: {
+            roomCode: g.roomCode,
+            storeId: g.storeId,
+            storeName: g.storeName,
+            title: g.title || '',
+            hostMemberId: g.hostMemberId || '',
+            status: g.status || 'OPEN',
+            submittedOrderId: g.submittedOrderId || '',
+            submittedPickupNumber: g.submittedPickupNumber || '',
+            members: g.members || {},
+            updatedAt: Date.now()
+          }
+        });
+      }
+    } catch (e) {}
+  }
+}
+
+function handleIncomingGroupSyncPayload(msg) {
+  if (!msg || msg.type !== 'GROUP_ROOM_SYNC' || !msg.room) return;
+  const g = state.groupOrder;
+  if (!g || g.roomCode !== msg.roomCode) return;
+  mergeRemoteGroupRoomDoc(msg.room);
+}
+
+function mergeRemoteGroupRoomDoc(remote) {
+  const g = state.groupOrder;
+  if (!g || !remote || String(remote.roomCode || '').toUpperCase() !== g.roomCode) return;
+  if (remote.title !== undefined) g.title = remote.title;
+  if (remote.hostMemberId) g.hostMemberId = remote.hostMemberId;
+  if (remote.status) g.status = remote.status;
+  if (remote.submittedOrderId) g.submittedOrderId = remote.submittedOrderId;
+  if (remote.submittedPickupNumber) g.submittedPickupNumber = remote.submittedPickupNumber;
+  if (remote.members && typeof remote.members === 'object') {
+    const mergedMembers = { ...(g.members || {}) };
+    Object.entries(remote.members).forEach(([mid, mObj]) => {
+      if (!mObj || !mObj.memberId) return;
+      const localM = mergedMembers[mid];
+      if (!localM || Number(mObj.updatedAt || 0) >= Number(localM.updatedAt || 0)) {
+        mergedMembers[mid] = mObj;
+      }
+    });
+    // 若團主移除了某位成員，依遠端為準（遠端比本地新）
+    if (Number(remote.updatedAt || 0) > Number(g.updatedAt || 0)) {
+      Object.keys(mergedMembers).forEach(mid => {
+        if (!remote.members[mid] && mid !== g.myMemberId) {
+          delete mergedMembers[mid];
+        }
+      });
+    }
+    g.members = mergedMembers;
+  }
+  g.updatedAt = Math.max(Number(g.updatedAt || 0), Number(remote.updatedAt || 0));
+  persistGroupOrderState(false);
+  refreshGroupOrderUiElements();
+}
+
+let __mfGroupCloudPollTimer = null;
+let __mfGroupCloudPollInFlight = false;
+
+async function postGroupOrderApi(action, payload = {}) {
+  if (typeof GAS_URL !== 'string' || !GAS_URL) return null;
+  const body = JSON.stringify({ action, ...payload });
+  if (typeof fetchJsonWithTimeout === 'function') {
+    return fetchJsonWithTimeout(GAS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body
+    }, 12000);
+  }
+  const res = await fetch(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body
+  });
+  return res.json();
+}
+
+async function fetchGroupOrderRoomFromCloud(roomCode) {
+  const cleanCode = String(roomCode || '').trim().toUpperCase();
+  if (!cleanCode || typeof GAS_URL !== 'string' || !GAS_URL) return null;
+  const url = `${GAS_URL}${GAS_URL.includes('?') ? '&' : '?'}action=getGroupOrder&roomCode=${encodeURIComponent(cleanCode)}`;
+  try {
+    const data = typeof fetchJsonWithTimeout === 'function'
+      ? await fetchJsonWithTimeout(url, { method: 'GET' }, 10000)
+      : await (await fetch(url)).json();
+    if (data && data.success && data.found && data.room) {
+      return data.room;
+    }
+    return data && data.success && data.found === false ? { __notFound: true } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function pushGroupRoomToFirestore(roomObj, options = {}) {
+  if (!roomObj || !roomObj.roomCode) return false;
+  const op = String(options.op || 'syncAllMembers');
+  try {
+    let data = null;
+    if (op === 'create') {
+      data = await postGroupOrderApi('createGroupOrder', {
+        roomCode: roomObj.roomCode,
+        storeId: roomObj.storeId,
+        storeName: roomObj.storeName || '',
+        title: roomObj.title || '',
+        hostMemberId: roomObj.hostMemberId || roomObj.myMemberId,
+        hostName: roomObj.myNickname || '團主',
+        members: roomObj.members || {}
+      });
+    } else {
+      data = await postGroupOrderApi('updateGroupOrderRoom', {
+        roomCode: roomObj.roomCode,
+        actorMemberId: roomObj.myMemberId || roomObj.hostMemberId || '',
+        op,
+        targetMemberId: options.targetMemberId || '',
+        title: roomObj.title || '',
+        orderId: options.orderId || roomObj.submittedOrderId || '',
+        pickupNumber: options.pickupNumber || roomObj.submittedPickupNumber || '',
+        members: op === 'syncAllMembers' ? (roomObj.members || {}) : undefined
+      });
+    }
+    if (data && data.success) {
+      if (state.groupOrder && state.groupOrder.roomCode === roomObj.roomCode) {
+        state.groupOrder.syncMode = 'CLOUD_LIVE';
+        if (data.room) mergeRemoteGroupRoomDoc(data.room);
+      }
+      return true;
+    }
+    return false;
+  } catch (err) {
+    if (state.groupOrder && state.groupOrder.roomCode === roomObj.roomCode && state.groupOrder.syncMode !== 'CLOUD_LIVE') {
+      state.groupOrder.syncMode = 'LINK_SYNC';
+    }
+    return false;
+  }
+}
+
+async function pushMyMemberItemsToFirestore(group, memberObj) {
+  if (!group || !group.roomCode || !memberObj || !memberObj.memberId) return false;
+  try {
+    const data = await postGroupOrderApi('syncGroupOrderMember', {
+      roomCode: group.roomCode,
+      actorMemberId: group.myMemberId,
+      memberId: memberObj.memberId,
+      name: memberObj.name || group.myNickname || '團員',
+      isProxy: Boolean(memberObj.isProxy),
+      items: Array.isArray(memberObj.items) ? memberObj.items : []
+    });
+    if (data && data.success) {
+      if (state.groupOrder && state.groupOrder.roomCode === group.roomCode) {
+        state.groupOrder.syncMode = 'CLOUD_LIVE';
+        if (data.room) mergeRemoteGroupRoomDoc(data.room);
+      }
+      return true;
+    }
+    if (data && data.message && String(data.message).includes('鎖單')) {
+      showToast(data.message);
+    }
+    return false;
+  } catch (err) {
+    if (group.syncMode !== 'CLOUD_LIVE') group.syncMode = 'LINK_SYNC';
+    return false;
+  }
+}
+
+function stopGroupOrderSync() {
+  if (__mfGroupFirestoreUnsub) {
+    try { __mfGroupFirestoreUnsub(); } catch (e) {}
+    __mfGroupFirestoreUnsub = null;
+  }
+  if (__mfGroupCloudPollTimer) {
+    clearInterval(__mfGroupCloudPollTimer);
+    __mfGroupCloudPollTimer = null;
+  }
+  __mfGroupCloudPollInFlight = false;
+}
+
+function startGroupOrderSync(roomCode) {
+  stopGroupOrderSync();
+  const cleanCode = String(roomCode || '').trim().toUpperCase();
+  if (!cleanCode) return;
+
+  try {
+    if (!__mfGroupBroadcastChannel && typeof BroadcastChannel !== 'undefined') {
+      __mfGroupBroadcastChannel = new BroadcastChannel('mealflow_group_orders_v1');
+      __mfGroupBroadcastChannel.onmessage = (evt) => handleIncomingGroupSyncPayload(evt && evt.data);
+    }
+  } catch (e) {}
+
+  if (!__mfGroupStorageListenerBound) {
+    __mfGroupStorageListenerBound = true;
+    window.addEventListener('storage', (evt) => {
+      if (!evt || !evt.key || !evt.newValue) return;
+      const g = state.groupOrder;
+      if (g && evt.key === GROUP_ORDER_ROOM_PREFIX + g.roomCode) {
+        try {
+          const parsed = JSON.parse(evt.newValue);
+          mergeRemoteGroupRoomDoc(parsed);
+        } catch (e) {}
+      }
+    });
+  }
+
+  const pollOnce = async () => {
+    if (__mfGroupCloudPollInFlight) return;
+    const g = state.groupOrder;
+    if (!g || g.roomCode !== cleanCode) {
+      stopGroupOrderSync();
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    __mfGroupCloudPollInFlight = true;
+    try {
+      const remote = await fetchGroupOrderRoomFromCloud(cleanCode);
+      if (remote && !remote.__notFound) {
+        if (state.groupOrder && state.groupOrder.roomCode === cleanCode) {
+          state.groupOrder.syncMode = 'CLOUD_LIVE';
+        }
+        mergeRemoteGroupRoomDoc(remote);
+      }
+    } finally {
+      __mfGroupCloudPollInFlight = false;
+    }
+  };
+
+  // 立即拉取一次雲端最新揪團狀態，並每 4.5 秒輕量輪詢跨裝置同步
+  pollOnce();
+  __mfGroupCloudPollTimer = setInterval(pollOnce, 4500);
+}
+
+function syncMyCartToActiveGroupOrder() {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  if (!g || g._isMergedCheckout) return;
+  if (g.status === 'LOCKED' && !g.isHost) return;
+  if (g.status === 'SUBMITTED') return;
+
+  const targetMid = (g.isHost && g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId])
+    ? g.activeOrderingMemberId
+    : g.myMemberId;
+  if (!g.members) g.members = {};
+  const existing = g.members[targetMid] || {
+    memberId: targetMid,
+    name: g.myNickname || (g.isHost ? '團主' : '團員'),
+    isHost: targetMid === g.myMemberId && Boolean(g.isHost),
+    items: []
+  };
+  const clonedItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
+    id: it.id,
+    category: it.category || '',
+    name: it.baseName || it.name,
+    baseName: it.baseName || it.name,
+    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
+    price: Number(it.price) || 0,
+    qty: Math.max(1, Number(it.qty) || 1),
+    selections: it.selections ? { ...it.selections } : {},
+    itemNote: String(it.itemNote || '').trim()
+  }));
+  existing.items = clonedItems;
+  existing.updatedAt = Date.now();
+  g.members[targetMid] = existing;
+  g.updatedAt = Date.now();
+
+  persistGroupOrderState(true);
+  pushMyMemberItemsToFirestore(g, existing);
+  refreshGroupOrderUiElements();
+}
+
+function renderInStoreGroupToggleBtnHtml(store) {
+  const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
+  const g = store ? getActiveGroupOrderForStore(store.id) : null;
+  if (g) {
+    const stats = getGroupOrderSummaryStats(g);
+    return `
+      <button type="button" id="inStoreGroupToggleBtn" class="in-store-group-btn active" onclick="openGroupOrderModal()">
+        ${ic('users')} <span>${t(`揪團中 · ${stats.memberCount}人 · $${stats.totalAmount}`, `Group · ${stats.memberCount} · $${stats.totalAmount}`)}</span>
+      </button>
+    `;
+  }
+  return `
+    <button type="button" id="inStoreGroupToggleBtn" class="in-store-group-btn" onclick="openGroupOrderModal()">
+      ${ic('users')} <span>${t('揪團訂', 'Group Order', 'グループ注文', '함께 주문')}</span>
+    </button>
+  `;
+}
+
+function renderGroupOrderActiveStripHtml(store) {
+  const g = store ? getActiveGroupOrderForStore(store.id) : null;
+  if (!g) return '';
+  const stats = getGroupOrderSummaryStats(g);
+  const activeMid = (g.isHost && g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId])
+    ? g.activeOrderingMemberId
+    : g.myMemberId;
+  const activeMemberName = (g.members && g.members[activeMid] && g.members[activeMid].name) || g.myNickname || '我';
+  const isProxyOrdering = g.isHost && activeMid !== g.myMemberId;
+
+  return `
+    <div class="group-order-active-strip">
+      <div class="group-order-strip-info">
+        <div class="group-order-strip-title">
+          <span>${t('揪團訂餐進行中', 'Group Order Active')}</span>
+          <span class="group-order-code-pill">${escapeHtml(g.roomCode)}</span>
+          <span class="group-order-role-pill ${g.isHost ? 'host' : ''}">${g.isHost ? t('團主', 'Host') : t('團員', 'Member')}：${escapeHtml(g.myNickname || '')}</span>
+          ${g.status === 'LOCKED' ? `<span class="group-order-role-pill" style="background:#FEE2E2; color:#B91C1C;">${t('已鎖單', 'Locked')}</span>` : ''}
+        </div>
+        <div class="group-order-strip-meta">
+          ${isProxyOrdering
+            ? `<strong style="color:#7C3AED;">${t(`目前正在幫「${escapeHtml(activeMemberName)}」代點餐點`, `Ordering for "${escapeHtml(activeMemberName)}"`)}</strong> · `
+            : ''}
+          ${t(`共 ${stats.memberCount} 人（${stats.totalItems} 份）· 全團累計`, `${stats.memberCount} members (${stats.totalItems} items) · Total`)} <strong>NT$ ${stats.totalAmount}</strong>
+        </div>
+      </div>
+      <div class="group-order-strip-actions">
+        <button type="button" class="group-strip-btn" onclick="copyGroupInviteLink()">${t('複製邀請連結', 'Invite Link')}</button>
+        <button type="button" class="group-strip-btn primary" onclick="openGroupOrderModal()">
+          ${g.isHost ? t('全團明細 / 收單結帳', 'Manage & Checkout') : t('查看團單 / 回傳', 'View Group')}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function refreshGroupOrderUiElements() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!store) return;
+  const stripMount = document.getElementById('groupOrderActiveStripMount');
+  if (stripMount) {
+    stripMount.innerHTML = renderGroupOrderActiveStripHtml(store);
+  }
+  const toggleBtn = document.getElementById('inStoreGroupToggleBtn');
+  if (toggleBtn) {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = renderInStoreGroupToggleBtnHtml(store).trim();
+    if (wrap.firstElementChild) toggleBtn.replaceWith(wrap.firstElementChild);
+  }
+  const modal = document.getElementById('groupOrderModal');
+  if (modal && modal.classList.contains('open')) {
+    renderGroupOrderModal();
+  }
+}
+
+function ensureGroupOrderModalMounted() {
+  if (document.getElementById('groupOrderModal')) return;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="groupOrderModal" class="modal-overlay" style="z-index:1350;" onclick="if(event.target===this) closeGroupOrderModal()">
+      <div class="modal-card group-modal-card">
+        <div class="group-modal-header">
+          <div>
+            <div style="font-size:0.72rem; font-weight:800; opacity:0.86;">MealFlow Group Ordering</div>
+            <h3 id="groupOrderModalTitle" style="font-size:1.12rem; font-weight:950; margin-top:2px;">揪團訂餐</h3>
+          </div>
+          <button type="button" onclick="closeGroupOrderModal()" style="border:none; background:rgba(255,255,255,0.2); color:#FFFFFF; width:34px; height:34px; border-radius:50%; font-size:1.05rem; font-weight:900; cursor:pointer;" aria-label="關閉">✕</button>
+        </div>
+        <div id="groupOrderModalBody" class="group-modal-body"></div>
+      </div>
+    </div>
+  `);
+}
+
+function openGroupOrderModal() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!store) {
+    showToast(t('請先選擇一間餐廳再使用揪團訂餐', 'Select a store first to start a group order'));
+    return;
+  }
+  ensureGroupOrderModalMounted();
+  renderGroupOrderModal();
+  document.getElementById('groupOrderModal')?.classList.add('open');
+}
+
+function closeGroupOrderModal() {
+  document.getElementById('groupOrderModal')?.classList.remove('open');
+}
+
+function getGroupInviteUrl(group) {
+  const g = group || state.groupOrder;
+  if (!g) return window.location.href;
+  return `${window.location.origin}${getOrderPageUrl(`store=${encodeURIComponent(g.storeId)}&group=${encodeURIComponent(g.roomCode)}`)}`;
+}
+
+function getMyGroupReturnUrl(group) {
+  const g = group || state.groupOrder;
+  if (!g) return '';
+  const me = (g.members && g.members[g.myMemberId]) || {
+    memberId: g.myMemberId,
+    name: g.myNickname || '團員',
+    items: state.cartItems || []
+  };
+  const compactItems = (Array.isArray(me.items) ? me.items : []).map(it => ({
+    i: it.id,
+    n: it.baseName || it.name,
+    c: it.category || '',
+    p: Number(it.price) || 0,
+    q: Math.max(1, Number(it.qty) || 1),
+    s: it.selections || {},
+    t: it.itemNote || ''
+  }));
+  const payload = encodeGroupPayloadBase64Url({
+    v: 1,
+    m: me.memberId,
+    u: me.name || '團員',
+    it: compactItems
+  });
+  return `${window.location.origin}${getOrderPageUrl(`store=${encodeURIComponent(g.storeId)}&group=${encodeURIComponent(g.roomCode)}&gadd=${encodeURIComponent(payload)}`)}`;
+}
+
+function renderGroupOrderModal() {
+  const body = document.getElementById('groupOrderModalBody');
+  const titleEl = document.getElementById('groupOrderModalTitle');
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!body || !store) return;
+
+  const g = getActiveGroupOrderForStore(store.id);
+  const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
+
+  if (!g) {
+    if (titleEl) titleEl.innerText = `${t('揪團訂餐', 'Group Ordering')} · ${trTerm(store.name)}`;
+    const defaultNick = getSavedGroupNickname();
+    const prefillCode = state.pendingGroupJoinCode || '';
+    const existingCartQty = (state.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0);
+
+    body.innerHTML = `
+      <div class="group-entry-grid">
+        <div class="group-entry-card host-card">
+          <div class="group-entry-title">${ic('users')} ${t('我是團主・開一個新揪團', 'Start a New Group Order (Host)')}</div>
+          <div class="group-entry-desc">
+            ${t('開團後可分享連結或 QR Code 給同學／同事各自點餐，支援即時同步、幫旁邊朋友代點、自動分帳試算，最後由團主一鍵合併結帳（廚房出單自動標記每個人的名字！）。', 'Create a room, share invite link or QR, auto-split totals, and merge all orders into one checkout with name tags on every dish.')}
+          </div>
+          <div>
+            <label class="field-label">${t('團主暱稱 *', 'Your Nickname *')}</label>
+            <input type="text" id="groupHostNickInput" maxlength="16" class="select-input" placeholder="${t('例如：阿明、班代', 'e.g. Alex')}" value="${escapeHtml(defaultNick || '團主')}">
+          </div>
+          <div>
+            <label class="field-label">${t('揪團名稱 / 備註（選填）', 'Group Title / Note (Optional)')}</label>
+            <input type="text" id="groupTitleInput" maxlength="30" class="select-input" placeholder="${t('例如：中午 12:15 準時收單', 'e.g. Lunch order, closes 12:15')}">
+          </div>
+          ${existingCartQty > 0 ? `<div style="font-size:0.74rem; color:#5B21B6; font-weight:800;">✓ ${t(`您購物車目前的 ${existingCartQty} 份餐點將自動歸入團主餐點`, `Your current ${existingCartQty} cart item(s) will be added under Host`)}</div>` : ''}
+          <button type="button" class="btn-tip-action" style="background:linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%); padding:11px; font-size:0.94rem;" onclick="createNewGroupOrder()">
+            ${t('立即開團並取得邀請連結', 'Create Group & Get Invite Link')}
+          </button>
+        </div>
+
+        <div class="group-entry-card">
+          <div class="group-entry-title">${ic('share')} ${t('我是團員・加入朋友的揪團', 'Join an Existing Group')}</div>
+          <div class="group-entry-desc">${t('輸入團主提供的團號（如 MFG-8K3P）或直接貼上邀請連結，填上自己的名字即可開始選餐！', 'Enter the group code or paste the invite URL to join and pick your meals.')}</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label class="field-label">${t('團號或連結 *', 'Group Code or Link *')}</label>
+              <input type="text" id="groupJoinCodeInput" class="select-input" style="font-family:monospace; font-weight:900; text-transform:uppercase;" placeholder="MFG-XXXX" value="${escapeHtml(prefillCode)}">
+            </div>
+            <div>
+              <label class="field-label">${t('我的暱稱 *', 'Your Nickname *')}</label>
+              <input type="text" id="groupJoinNickInput" maxlength="16" class="select-input" placeholder="${t('例如：小美', 'e.g. Amy')}" value="${escapeHtml(defaultNick)}">
+            </div>
+          </div>
+          <button type="button" class="btn-outline" style="padding:10px; font-weight:900; border-color:#7C3AED; color:#5B21B6;" onclick="joinGroupOrderByInput()">
+            ${t('加入這個揪團', 'Join Group Order')}
+          </button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const split = calcGroupSplitBreakdown(g, store);
+  const inviteUrl = getGroupInviteUrl(g);
+  const activeMid = (g.isHost && g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId])
+    ? g.activeOrderingMemberId
+    : g.myMemberId;
+  const isLiveSync = g.syncMode === 'CLOUD_LIVE' || g.syncMode === 'FIRESTORE_LIVE';
+
+  if (titleEl) {
+    titleEl.innerText = `${g.title ? g.title : t('揪團訂餐房間', 'Group Order Room')} (${g.roomCode})`;
+  }
+
+  const qrSvgHtml = state.groupOrderQrOpen && typeof generateDeterministicQrSvg === 'function'
+    ? `<div class="group-qr-collapse">
+         <div style="display:inline-block; padding:8px; background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px;">${generateDeterministicQrSvg(inviteUrl, 170)}</div>
+         <div style="font-size:0.74rem; color:#64748B; font-weight:800; margin-top:6px;">${t('請朋友用手機相機掃碼即可直接加入點餐', 'Scan with phone camera to join this group')}</div>
+       </div>`
+    : '';
+
+  const membersHtml = split.rows.length === 0
+    ? `<div style="text-align:center; padding:20px; color:var(--text-muted); font-weight:800;">${t('目前還沒有人點餐，快把連結傳給朋友吧！', 'No items yet. Share the link with friends!')}</div>`
+    : split.rows.map(row => {
+        const isSelf = row.memberId === g.myMemberId;
+        const isCurrentOrderingTarget = row.memberId === activeMid;
+        const itemsListHtml = row.items.length === 0
+          ? `<div style="font-size:0.76rem; color:#94A3B8; font-style:italic;">${t('尚未選擇餐點（可關閉視窗回到菜單點餐）', 'No items picked yet')}</div>`
+          : row.items.map(it => {
+              const selTxt = it.selections && Object.keys(it.selections).length > 0
+                ? ` (${Object.values(it.selections).join(' / ')})`
+                : '';
+              const noteTxt = it.itemNote ? ` · ${it.itemNote}` : '';
+              return `
+                <div class="group-member-item-row">
+                  <span>${escapeHtml(trTerm(it.baseName || it.name))}<small style="color:#64748B;">${escapeHtml(selTxt + noteTxt)}</small> × ${it.qty}</span>
+                  <span style="font-weight:800; white-space:nowrap;">NT$ ${(Number(it.price) || 0) * (Number(it.qty) || 1)}</span>
+                </div>
+              `;
+            }).join('');
+
+        return `
+          <div class="group-member-card ${isCurrentOrderingTarget ? 'is-self' : ''}">
+            <div class="group-member-head">
+              <div class="group-member-name">
+                <span>${escapeHtml(row.name)}</span>
+                ${row.isHost ? `<span class="group-order-role-pill host">${t('團主', 'Host')}</span>` : ''}
+                ${isSelf ? `<span class="group-order-role-pill">${t('我', 'You')}</span>` : ''}
+                ${isCurrentOrderingTarget && !isSelf ? `<span class="group-order-role-pill" style="background:#F59E0B; color:#FFF;">${t('代點中', 'Ordering')}</span>` : ''}
+              </div>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="group-member-total">
+                  NT$ ${row.estimatedPay}
+                  ${row.discountShare > 0 ? `<small style="color:#059669; font-weight:800;">(-$${row.discountShare})</small>` : ''}
+                </span>
+                ${g.isHost && !isCurrentOrderingTarget ? `<button type="button" class="group-strip-btn" style="padding:3px 7px; font-size:0.7rem;" onclick="switchActiveGroupOrderingMember(${escapeJsAttr(row.memberId)})">${t('幫他點', 'Order For')}</button>` : ''}
+                ${g.isHost && !isSelf ? `<button type="button" class="btn-danger-soft" style="padding:3px 7px; font-size:0.7rem;" onclick="removeGroupOrderMember(${escapeJsAttr(row.memberId)})">✕</button>` : ''}
+              </div>
+            </div>
+            <div class="group-member-items">${itemsListHtml}</div>
+          </div>
+        `;
+      }).join('');
+
+  body.innerHTML = `
+    <div class="group-share-box">
+      <div class="group-share-code-row">
+        <div>
+          <div style="font-size:0.72rem; font-weight:800; color:#6D28D9;">${t('揪團代碼', 'Group Code')}</div>
+          <div class="group-share-code-big">${escapeHtml(g.roomCode)}</div>
+        </div>
+        <span class="group-sync-badge ${isLiveSync ? 'live' : 'link'}">
+          ${isLiveSync ? `● ${t('雲端即時同步中', 'Live Cloud Sync')}` : `● ${t('連結匯入／同裝置即時同步', 'Link & Local Sync')}`}
+        </span>
+      </div>
+      <div class="group-share-btns">
+        <button type="button" class="group-strip-btn primary" onclick="copyGroupInviteLink()">${ic('copy')} ${t('複製邀請連結', 'Copy Invite Link')}</button>
+        <button type="button" class="group-strip-btn" style="border-color:#06C755; color:#059669;" onclick="shareGroupInviteToLine()">${ic('share')} ${t('傳到 LINE 揪人', 'Share on LINE')}</button>
+        <button type="button" class="group-strip-btn" onclick="toggleGroupOrderQr()">${state.groupOrderQrOpen ? t('收合 QR', 'Hide QR') : t('顯示現場 QR', 'Show QR')}</button>
+        ${g.isHost ? `<button type="button" class="group-strip-btn" onclick="addProxyMemberToGroupOrder()">＋ ${t('幫朋友代點', 'Add Friend')}</button>` : ''}
+      </div>
+      ${qrSvgHtml}
+    </div>
+
+    ${g.status === 'SUBMITTED' ? `
+      <div style="background:#ECFDF5; border:1.5px solid #10B981; color:#065F46; padding:10px 12px; border-radius:12px; font-size:0.84rem; font-weight:900;">
+        ✓ ${t(`團主已送出本團訂單！取餐號碼 #${escapeHtml(g.submittedPickupNumber || '--')}`, `Order placed! Pickup #${escapeHtml(g.submittedPickupNumber || '--')}`)}
+      </div>
+    ` : ''}
+
+    ${!g.isHost ? `
+      <div style="background:#EFF6FF; border:1.5px solid #93C5FD; border-radius:12px; padding:10px 12px; font-size:0.78rem; color:#1E40AF; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:850;">
+          ${isLiveSync
+            ? t('你在菜單點選的餐點會自動同步給團主！也可以點下方複製回傳連結作為備援。', 'Your selections sync automatically to the Host! You can also copy a backup return link below.')
+            : t('選好你的餐點後，請點下方「複製我的餐點回傳給團主」，貼到 LINE 給團主點一下就會自動匯入！', 'After picking your food, tap below to copy your order link and send it to the Host!')}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="group-strip-btn primary" style="background:#2563EB; border-color:#2563EB;" onclick="closeGroupOrderModal()">← ${t('回菜單選我的餐', 'Pick My Food')}</button>
+          <button type="button" class="group-strip-btn" onclick="copyMyGroupReturnLink()">${ic('share')} ${t('複製我的餐點回傳給團主', 'Copy My Order for Host')}</button>
+        </div>
+      </div>
+    ` : `
+      <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:12px; padding:10px 12px;">
+        <div style="font-size:0.76rem; font-weight:900; color:#334155; margin-bottom:6px;">${t('匯入團員回傳的點餐連結／代碼（LINE 貼過來直接貼上即可）', 'Import Member Order Link / Code')}</div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="groupHostImportInput" class="select-input" style="flex:1; font-size:0.8rem; padding:7px 10px;" placeholder="${t('貼上團員傳來的回傳連結或代碼...', 'Paste member return URL or code...')}">
+          <button type="button" class="group-strip-btn primary" onclick="importParticipantPayloadToGroup(document.getElementById('groupHostImportInput')?.value)">${t('匯入', 'Import')}</button>
+        </div>
+      </div>
+    `}
+
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong style="font-size:0.88rem; color:#0F172A;">${t(`全團點餐明細與分帳（${split.memberCount} 人 / ${split.totalItems} 份）`, `Members & Split (${split.memberCount} / ${split.totalItems} items)`)}</strong>
+        <button type="button" class="group-strip-btn" style="padding:4px 9px; font-size:0.72rem;" onclick="copyGroupSplitSummaryText()">${ic('copy')} ${t('複製分帳清單', 'Copy Split')}</button>
+      </div>
+      <div class="group-member-list">${membersHtml}</div>
+    </div>
+
+    <div class="group-summary-bar">
+      <div>
+        <div style="font-size:0.72rem; color:#94A3B8; font-weight:800;">${t('全團預估合計', 'Group Total')}${split.totalDiscount > 0 ? ` (${t(`已折 -$${split.totalDiscount}`, `Saved -$${split.totalDiscount}`)})` : ''}</div>
+        <div style="font-size:1.3rem; font-weight:950; color:#34D399;">NT$ ${split.netGroupTotal}</div>
+      </div>
+      <div style="font-size:0.76rem; color:#CBD5E1; text-align:right;">
+        <div>${t(`已點餐：${split.orderedMemberCount} / ${split.memberCount} 人`, `Ordered: ${split.orderedMemberCount}/${split.memberCount}`)}</div>
+        <div>${t(`共 ${split.totalItems} 份餐點`, `${split.totalItems} items`)}</div>
+      </div>
+    </div>
+
+    <div class="group-footer-actions">
+      ${g.isHost ? `
+        <button type="button" class="btn-tip-action" style="width:100%; padding:12px; font-size:0.96rem; background:linear-gradient(135deg, #FF5A1F 0%, #EA580C 100%);" ${split.totalItems === 0 ? 'disabled' : ''} onclick="checkoutMergedGroupOrder()">
+          ${t(`團主收單・合併 ${split.totalItems} 份前往結帳 (NT$ ${split.netGroupTotal})`, `Merge ${split.totalItems} Items & Checkout (NT$ ${split.netGroupTotal})`)}
+        </button>
+        <div class="group-action-row">
+          <button type="button" class="btn-outline" style="padding:9px; font-weight:850;" onclick="toggleGroupOrderLock()">
+            ${g.status === 'LOCKED' ? t('解鎖讓團員繼續點', 'Unlock Group') : t('鎖定揪團停止加點', 'Lock Group')}
+          </button>
+          <button type="button" class="btn-danger-soft" style="padding:9px; font-weight:850;" onclick="leaveOrDissolveGroupOrder()">
+            ${t('解散目前揪團', 'Dissolve Group')}
+          </button>
+        </div>
+      ` : `
+        <div class="group-action-row">
+          <button type="button" class="btn-outline" style="padding:9px; font-weight:850;" onclick="closeGroupOrderModal()">← ${t('繼續挑餐', 'Back to Menu')}</button>
+          <button type="button" class="btn-danger-soft" style="padding:9px; font-weight:850;" onclick="leaveOrDissolveGroupOrder()">${t('離開此揪團', 'Leave Group')}</button>
+        </div>
+      `}
+    </div>
+  `;
+}
+
+async function createNewGroupOrder() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!store) return;
+  const nick = (document.getElementById('groupHostNickInput')?.value || '').trim().slice(0, 16) || '團主';
+  const title = (document.getElementById('groupTitleInput')?.value || '').trim().slice(0, 30);
+  saveGroupNickname(nick);
+
+  const roomCode = generateGroupRoomCode();
+  const hostMid = 'M_' + (state.clientDeviceId || Math.random().toString(36).slice(2, 8)).slice(-8);
+  const existingItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
+    id: it.id,
+    category: it.category || '',
+    name: it.baseName || it.name,
+    baseName: it.baseName || it.name,
+    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
+    price: Number(it.price) || 0,
+    qty: Math.max(1, Number(it.qty) || 1),
+    selections: it.selections ? { ...it.selections } : {},
+    itemNote: String(it.itemNote || '').trim()
+  }));
+
+  state.groupOrder = {
+    roomCode,
+    storeId: store.id,
+    storeName: store.name,
+    title,
+    hostMemberId: hostMid,
+    myMemberId: hostMid,
+    activeOrderingMemberId: hostMid,
+    myNickname: nick,
+    isHost: true,
+    syncMode: 'FIRESTORE_LIVE',
+    status: 'OPEN',
+    members: {
+      [hostMid]: {
+        memberId: hostMid,
+        name: nick,
+        isHost: true,
+        items: existingItems,
+        updatedAt: Date.now()
+      }
+    },
+    updatedAt: Date.now()
+  };
+
+  persistGroupOrderState(true);
+  await pushGroupRoomToFirestore(state.groupOrder, { op: 'create' });
+  startGroupOrderSync(roomCode);
+  refreshGroupOrderUiElements();
+  showToast(t(`已建立揪團 ${roomCode}！快複製連結分享給大家吧`, `Group ${roomCode} created! Share the invite link.`));
+}
+
+function extractGroupCodeFromInput(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const urlMatch = s.match(/[?&]group=([A-Za-z0-9-]+)/i);
+  if (urlMatch) return urlMatch[1].toUpperCase().slice(0, 16);
+  return s.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+}
+
+async function joinGroupOrderByInput() {
+  const rawCode = document.getElementById('groupJoinCodeInput')?.value || '';
+  const nick = (document.getElementById('groupJoinNickInput')?.value || '').trim().slice(0, 16);
+  const roomCode = extractGroupCodeFromInput(rawCode);
+  if (!roomCode || roomCode.length < 4) {
+    showToast(t('請輸入正確的揪團代碼（例如 MFG-8K3P）或邀請連結', 'Please enter a valid group code or invite URL'));
+    return;
+  }
+  if (!nick) {
+    showToast(t('請先填寫你的暱稱，方便團主辨識你的餐點！', 'Please enter your nickname first!'));
+    document.getElementById('groupJoinNickInput')?.focus();
+    return;
+  }
+  await joinGroupOrderRoom(roomCode, nick);
+}
+
+async function joinGroupOrderRoom(roomCode, nickname) {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!store) return;
+  const cleanCode = String(roomCode || '').trim().toUpperCase();
+  const cleanNick = String(nickname || '').trim().slice(0, 16) || '團員';
+  saveGroupNickname(cleanNick);
+
+  const myMid = 'M_' + (state.clientDeviceId || Math.random().toString(36).slice(2, 8)).slice(-8) + '_' + Math.random().toString(36).slice(2, 5);
+  let baseRoom = null;
+  const cloudRoom = await fetchGroupOrderRoomFromCloud(cleanCode);
+  if (cloudRoom && !cloudRoom.__notFound) {
+    baseRoom = cloudRoom;
+    if (baseRoom.status === 'SUBMITTED') {
+      showToast(t('此揪團已完成結帳送單，無法再加入！', 'This group order has already been submitted.'));
+      return;
+    }
+    if (baseRoom.status === 'LOCKED') {
+      showToast(t('團主已鎖定此揪團準備結帳，請聯絡團主解鎖後再加入！', 'Host has locked this group order.'));
+      return;
+    }
+  } else {
+    try {
+      const localRaw = localStorage.getItem(GROUP_ORDER_ROOM_PREFIX + cleanCode);
+      if (localRaw) baseRoom = JSON.parse(localRaw);
+    } catch (e) {}
+  }
+
+  const myItems = (Array.isArray(state.cartItems) ? state.cartItems : []).map(it => ({
+    id: it.id,
+    category: it.category || '',
+    name: it.baseName || it.name,
+    baseName: it.baseName || it.name,
+    basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
+    price: Number(it.price) || 0,
+    qty: Math.max(1, Number(it.qty) || 1),
+    selections: it.selections ? { ...it.selections } : {},
+    itemNote: String(it.itemNote || '').trim()
+  }));
+
+  const members = (baseRoom && baseRoom.members && typeof baseRoom.members === 'object') ? { ...baseRoom.members } : {};
+  members[myMid] = {
+    memberId: myMid,
+    name: cleanNick,
+    isHost: false,
+    items: myItems,
+    updatedAt: Date.now()
+  };
+
+  state.groupOrder = {
+    roomCode: cleanCode,
+    storeId: (baseRoom && baseRoom.storeId) || store.id,
+    storeName: (baseRoom && baseRoom.storeName) || store.name,
+    title: (baseRoom && baseRoom.title) || '',
+    hostMemberId: (baseRoom && baseRoom.hostMemberId) || '',
+    myMemberId: myMid,
+    activeOrderingMemberId: myMid,
+    myNickname: cleanNick,
+    isHost: false,
+    syncMode: (cloudRoom && !cloudRoom.__notFound) ? 'CLOUD_LIVE' : 'LINK_SYNC',
+    status: (baseRoom && baseRoom.status) || 'OPEN',
+    members,
+    updatedAt: Date.now()
+  };
+  state.pendingGroupJoinCode = '';
+
+  persistGroupOrderState(true);
+  startGroupOrderSync(cleanCode);
+  await pushMyMemberItemsToFirestore(state.groupOrder, members[myMid]);
+  refreshGroupOrderUiElements();
+  showToast(t(`已加入揪團 ${cleanCode}！回菜單選好餐點後會自動同步`, `Joined group ${cleanCode}! Pick your meals on the menu.`));
+}
+
+async function addProxyMemberToGroupOrder() {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  if (!g || !g.isHost) return;
+  const friendName = await showAppPromptModal({
+    title: t('幫朋友／同學代點餐點', 'Order for a Friend'),
+    message: t('輸入朋友的暱稱後，系統會切換為幫他選餐（點完可隨時切回自己或下一位朋友）：', 'Enter your friend\'s name to add items under their name:'),
+    placeholder: t('例如：小明、小華', 'e.g. Ben'),
+    confirmText: t('開始幫他點餐', 'Start Ordering')
+  });
+  if (!friendName || !String(friendName).trim()) return;
+  const cleanName = String(friendName).trim().slice(0, 16);
+  const proxyMid = 'P_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+  if (!g.members) g.members = {};
+  g.members[proxyMid] = {
+    memberId: proxyMid,
+    name: cleanName,
+    isHost: false,
+    items: [],
+    updatedAt: Date.now()
+  };
+  switchActiveGroupOrderingMember(proxyMid, true);
+  showToast(t(`已切換為幫「${cleanName}」點餐！請直接從菜單挑選他的餐點`, `Now ordering for "${cleanName}". Pick their items on the menu!`));
+}
+
+function switchActiveGroupOrderingMember(memberId, autoCloseModal = false) {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  if (!g || !g.isHost || !g.members || !g.members[memberId]) return;
+  // 先將目前這位成員的購物車存回團單，再切入目標成員的購物車
+  syncMyCartToActiveGroupOrder();
+  g.activeOrderingMemberId = memberId;
+  const targetItems = Array.isArray(g.members[memberId].items) ? g.members[memberId].items : [];
+  state.cartItems = JSON.parse(JSON.stringify(targetItems));
+  if (!state.cartByStoreMap) state.cartByStoreMap = {};
+  state.cartByStoreMap[state.selectedStoreId] = state.cartItems;
+  persistGroupOrderState(true);
+  updateCartUI();
+  refreshGroupOrderUiElements();
+  if (autoCloseModal) {
+    closeGroupOrderModal();
+  } else {
+    showToast(t(`已切換為編輯「${g.members[memberId].name}」的餐點`, `Switched to "${g.members[memberId].name}"`));
+  }
+}
+
+function removeGroupOrderMember(memberId) {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  if (!g || !g.isHost || !g.members || !g.members[memberId] || memberId === g.myMemberId) return;
+  const removedName = g.members[memberId].name || '團員';
+  delete g.members[memberId];
+  if (g.activeOrderingMemberId === memberId) {
+    g.activeOrderingMemberId = g.myMemberId;
+    state.cartItems = JSON.parse(JSON.stringify((g.members[g.myMemberId] && g.members[g.myMemberId].items) || []));
+    updateCartUI();
+  }
+  g.updatedAt = Date.now();
+  persistGroupOrderState(true);
+  pushGroupRoomToFirestore(g, { op: 'removeMember', targetMemberId: memberId });
+  refreshGroupOrderUiElements();
+  showToast(t(`已移除「${removedName}」的餐點`, `Removed "${removedName}" from group`));
+}
+
+function toggleGroupOrderLock() {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  if (!g || !g.isHost) return;
+  g.status = g.status === 'LOCKED' ? 'OPEN' : 'LOCKED';
+  if (g.status === 'OPEN' && g._isMergedCheckout) {
+    g._isMergedCheckout = false;
+    const activeMid = (g.activeOrderingMemberId && g.members && g.members[g.activeOrderingMemberId]) ? g.activeOrderingMemberId : g.myMemberId;
+    const ownItems = (g.members && g.members[activeMid] && Array.isArray(g.members[activeMid].items)) ? g.members[activeMid].items : [];
+    state.cartItems = JSON.parse(JSON.stringify(ownItems));
+    state.activeGroupCheckoutSnapshot = null;
+    updateCartUI();
+  }
+  g.updatedAt = Date.now();
+  persistGroupOrderState(true);
+  pushGroupRoomToFirestore(g, { op: g.status === 'LOCKED' ? 'lock' : 'unlock' });
+  refreshGroupOrderUiElements();
+  showToast(g.status === 'LOCKED'
+    ? t('已鎖定揪團，準備統一收單結帳！', 'Group locked for checkout')
+    : t('已重新開放揪團加點', 'Group unlocked'));
+}
+
+function copyTextToClipboardSafe(text, okMsg) {
+  const str = String(text || '');
+  if (!str) return;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(str)
+      .then(() => showToast(okMsg || t('已複製到剪貼簿', 'Copied!')))
+      .catch(() => fallbackCopyTextSafe(str, okMsg));
+  } else {
+    fallbackCopyTextSafe(str, okMsg);
+  }
+}
+
+function fallbackCopyTextSafe(text, okMsg) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast(okMsg || t('已複製到剪貼簿', 'Copied!'));
+  } catch (e) {
+    showToast(t('無法自動複製，請手動選取文字複製', 'Copy failed'));
+  }
+}
+
+function copyGroupInviteLink() {
+  const g = state.groupOrder;
+  if (!g) return;
+  const url = getGroupInviteUrl(g);
+  const msg = `🍱 我開了【${g.storeName || '學餐'}】揪團訂餐（團號 ${g.roomCode}）${g.title ? `：${g.title}` : ''}\n點連結一起選餐：\n${url}`;
+  copyTextToClipboardSafe(msg, t('已複製揪團邀請訊息與連結，快貼到 LINE 群組！', 'Invite link copied!'));
+}
+
+function shareGroupInviteToLine() {
+  const g = state.groupOrder;
+  if (!g) return;
+  const url = getGroupInviteUrl(g);
+  const text = `🍱 我開了【${g.storeName || '學餐'}】揪團訂餐（團號 ${g.roomCode}）${g.title ? `：${g.title}` : ''}，快點連結一起點餐！\n${url}`;
+  const lineUrl = `https://line.me/R/msg/text/?${encodeURIComponent(text)}`;
+  window.open(lineUrl, '_blank', 'noopener');
+}
+
+function toggleGroupOrderQr() {
+  state.groupOrderQrOpen = !state.groupOrderQrOpen;
+  renderGroupOrderModal();
+}
+
+function copyMyGroupReturnLink() {
+  const g = state.groupOrder;
+  if (!g) return;
+  syncMyCartToActiveGroupOrder();
+  const me = g.members && g.members[g.myMemberId];
+  const qty = me && Array.isArray(me.items) ? me.items.reduce((s, i) => s + (Number(i.qty) || 1), 0) : 0;
+  if (qty <= 0) {
+    showToast(t('你還沒點任何餐點喔！請先回菜單選餐', 'Add at least 1 item to your cart first!'));
+    return;
+  }
+  const url = getMyGroupReturnUrl(g);
+  const msg = `🙋 【${g.myNickname || '團員'}】選好 ${qty} 份餐點了（團號 ${g.roomCode}），請團主點連結自動匯入：\n${url}`;
+  copyTextToClipboardSafe(msg, t('已複製你的點餐回傳連結！貼給團主即可自動匯入', 'Return order link copied! Send it to the Host.'));
+}
+
+function importParticipantPayloadToGroup(rawInput) {
+  const g = getActiveGroupOrderForStore(state.selectedStoreId);
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  if (!g || !store) return false;
+  const raw = String(rawInput || '').trim();
+  if (!raw) {
+    showToast(t('請貼上團員傳來的點餐回傳連結或代碼', 'Paste the member return link or code'));
+    return false;
+  }
+  const match = raw.match(/[?&]gadd=([A-Za-z0-9_-]+)/);
+  const b64 = match ? match[1] : raw;
+  const decoded = decodeGroupPayloadBase64Url(b64);
+  if (!decoded || !Array.isArray(decoded.it)) {
+    showToast(t('無法解析這段點餐代碼，請確認是否複製完整連結', 'Invalid member order link/code'));
+    return false;
+  }
+  const liveMenus = Array.isArray(store.menus) ? store.menus : [];
+  const importedItems = decoded.it.map(ci => {
+    const liveM = liveMenus.find(m => String(m.id) === String(ci.i)) || liveMenus.find(m => String(m.name) === String(ci.n));
+    return {
+      id: (liveM && liveM.id) || ci.i,
+      category: (liveM && liveM.category) || ci.c || '招牌主餐',
+      name: (liveM && liveM.name) || ci.n || '餐點',
+      baseName: (liveM && liveM.name) || ci.n || '餐點',
+      basePrice: liveM ? Number(liveM.price) : (Number(ci.p) || 0),
+      price: Math.max(0, Number(ci.p) || (liveM ? Number(liveM.price) : 0)),
+      qty: Math.max(1, Number(ci.q) || 1),
+      selections: (ci.s && typeof ci.s === 'object') ? ci.s : {},
+      itemNote: String(ci.t || '').trim().slice(0, 60)
+    };
+  });
+
+  const mid = String(decoded.m || ('IMP_' + Date.now().toString(36))).slice(0, 32);
+  const memberName = String(decoded.u || '團員').trim().slice(0, 16) || '團員';
+  if (!g.members) g.members = {};
+  g.members[mid] = {
+    memberId: mid,
+    name: memberName,
+    isHost: false,
+    items: importedItems,
+    updatedAt: Date.now()
+  };
+  g.updatedAt = Date.now();
+  persistGroupOrderState(true);
+  pushGroupRoomToFirestore(g);
+  const inp = document.getElementById('groupHostImportInput');
+  if (inp) inp.value = '';
+  refreshGroupOrderUiElements();
+  const qtySum = importedItems.reduce((s, it) => s + it.qty, 0);
+  showToast(t(`已匯入「${memberName}」的 ${qtySum} 份餐點！`, `Imported ${qtySum} item(s) from "${memberName}"!`));
+  return true;
+}
+
+function buildGroupSplitSummaryText(splitObj, storeName, roomCode, pickupNumber = '') {
+  const lines = [];
+  lines.push(`🍱【${storeName || 'MealFlow'}】揪團分帳明細${roomCode ? `（${roomCode}）` : ''}${pickupNumber ? ` · 取餐號 #${pickupNumber}` : ''}`);
+  (splitObj.rows || []).forEach((r, idx) => {
+    if (!r || r.qty <= 0) return;
+    const itemSummary = r.items.map(it => `${it.baseName || it.name}×${it.qty}`).join('、');
+    lines.push(`${idx + 1}. ${r.name}：${itemSummary} ➔ NT$ ${r.estimatedPay}${r.discountShare > 0 ? ` (已攤折-$${r.discountShare})` : ''}`);
+  });
+  lines.push('--------------------');
+  lines.push(`共 ${splitObj.orderedMemberCount || splitObj.memberCount} 人 / ${splitObj.totalItems} 份，全團實付 NT$ ${splitObj.netGroupTotal}`);
+  return lines.join('\n');
+}
+
+function copyGroupSplitSummaryText(orderIdForSavedSnap = '') {
+  if (orderIdForSavedSnap) {
+    try {
+      const raw = localStorage.getItem(GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX + orderIdForSavedSnap);
+      if (raw) {
+        const snap = JSON.parse(raw);
+        const txt = buildGroupSplitSummaryText(snap.split, snap.storeName, snap.roomCode, snap.pickupNumber);
+        copyTextToClipboardSafe(txt, t('已複製揪團分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
+        return;
+      }
+    } catch (e) {}
+  }
+  const g = state.groupOrder;
+  const store = state.stores.find(s => s.id === (g ? g.storeId : state.selectedStoreId));
+  if (!g) return;
+  const split = calcGroupSplitBreakdown(g, store);
+  const txt = buildGroupSplitSummaryText(split, g.storeName || (store && store.name) || '', g.roomCode, g.submittedPickupNumber || '');
+  copyTextToClipboardSafe(txt, t('已複製揪團分帳明細，可直接貼到 LINE 收款！', 'Split summary copied!'));
+}
+
+function checkoutMergedGroupOrder() {
+  const store = state.stores.find(s => s.id === state.selectedStoreId);
+  const g = getActiveGroupOrderForStore(store && store.id);
+  if (!g || !g.isHost || !store) return;
+
+  syncMyCartToActiveGroupOrder();
+  const split = calcGroupSplitBreakdown(g, store);
+  if (split.totalItems === 0) {
+    showToast(t('團單內還沒有任何餐點喔！', 'No items in the group order yet!'));
+    return;
+  }
+
+  g.status = 'LOCKED';
+  g._isMergedCheckout = true;
+  persistGroupOrderState(true);
+  pushGroupRoomToFirestore(g, { op: 'lock' });
+
+  // 合併所有團員餐點，自動在每道餐點備註加上 [暱稱] 讓廚房與貼紙能一眼分辨是誰的餐
+  const mergedCart = [];
+  split.rows.forEach(row => {
+    row.items.forEach(it => {
+      const rawNote = String(it.itemNote || '').trim();
+      const nameTag = `[${row.name}]`;
+      const taggedNote = rawNote.startsWith(nameTag) ? rawNote : (rawNote ? `${nameTag} ${rawNote}` : nameTag);
+      mergedCart.push({
+        id: it.id,
+        category: it.category || '招牌主餐',
+        name: it.baseName || it.name,
+        baseName: it.baseName || it.name,
+        basePrice: it.basePrice !== undefined ? it.basePrice : it.price,
+        price: Number(it.price) || 0,
+        qty: Math.max(1, Number(it.qty) || 1),
+        selections: it.selections ? { ...it.selections } : {},
+        itemNote: taggedNote.slice(0, 60)
+      });
+    });
+  });
+
+  state.activeGroupCheckoutSnapshot = {
+    roomCode: g.roomCode,
+    storeId: store.id,
+    storeName: store.name,
+    split
+  };
+  state.cartItems = mergedCart;
+  state.currentCartRequestId = null;
+  if (!String(state.checkoutNote || '').includes(g.roomCode)) {
+    const groupNoteTag = `揪團(${split.orderedMemberCount}人:${g.roomCode})`;
+    state.checkoutNote = state.checkoutNote ? `${groupNoteTag} ${state.checkoutNote}`.slice(0, 80) : groupNoteTag;
+  }
+  state.cartStep = 1;
+  closeGroupOrderModal();
+  updateCartUI();
+  openCartModal();
+  showToast(t(`已合併全團 ${split.orderedMemberCount} 人共 ${split.totalItems} 份餐點！每份皆已標記團員名稱`, `Merged ${split.totalItems} items from ${split.orderedMemberCount} members!`));
+}
+
+function finalizeGroupOrderAfterCheckout(savedOrder) {
+  const snap = state.activeGroupCheckoutSnapshot;
+  if (snap && savedOrder && savedOrder.orderId) {
+    try {
+      localStorage.setItem(GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX + savedOrder.orderId, JSON.stringify({
+        ...snap,
+        orderId: savedOrder.orderId,
+        pickupNumber: savedOrder.pickupNumber || ''
+      }));
+    } catch (e) {}
+  }
+  state.activeGroupCheckoutSnapshot = null;
+
+  const g = state.groupOrder;
+  if (g && savedOrder && savedOrder.orderId && String(g.storeId) === String(savedOrder.storeId)) {
+    g.status = 'SUBMITTED';
+    g._isMergedCheckout = false;
+    g.submittedOrderId = savedOrder.orderId;
+    g.submittedPickupNumber = savedOrder.pickupNumber || '';
+    g.updatedAt = Date.now();
+    persistGroupOrderState(true);
+    pushGroupRoomToFirestore(g, { op: 'markSubmitted', orderId: savedOrder.orderId, pickupNumber: savedOrder.pickupNumber || '' });
+    stopGroupOrderSync();
+    state.groupOrder = null;
+    try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
+  }
+}
+
+function renderTicketGroupSplitCardHtml(order) {
+  if (!order || !order.orderId) return '';
+  let snap = null;
+  try {
+    const raw = localStorage.getItem(GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX + order.orderId);
+    if (raw) snap = JSON.parse(raw);
+  } catch (e) {}
+  if (!snap || !snap.split || !Array.isArray(snap.split.rows) || snap.split.rows.length === 0) return '';
+
+  return `
+    <div style="text-align:left; background:linear-gradient(135deg, #F5F3FF 0%, #EEF2FF 100%); border:1.5px solid #C4B5FD; border-radius:14px; padding:14px; margin:14px 0;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <strong style="font-size:0.9rem; color:#4C1D95;">${typeof mfIcon === 'function' ? mfIcon('users') + ' ' : ''}${t(`揪團分帳明細 (${snap.roomCode})`, `Group Split (${snap.roomCode})`)}</strong>
+        <button type="button" class="group-strip-btn primary" onclick="copyGroupSplitSummaryText(${escapeJsAttr(order.orderId)})">${t('複製收款清單 (LINE)', 'Copy Split Text')}</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:5px; font-size:0.82rem; color:#334155;">
+        ${snap.split.rows.filter(r => r.qty > 0).map(r => `
+          <div style="display:flex; justify-content:space-between; gap:8px; border-bottom:1px dashed #DDD6FE; padding-bottom:4px;">
+            <span><strong>${escapeHtml(r.name)}</strong>：${escapeHtml(r.items.map(it => `${it.baseName || it.name}×${it.qty}`).join('、'))}</span>
+            <strong style="color:#5B21B6; white-space:nowrap;">NT$ ${r.estimatedPay}</strong>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+async function leaveOrDissolveGroupOrder() {
+  const g = state.groupOrder;
+  if (!g) return;
+  const ok = await showAppConfirmModal({
+    title: g.isHost ? t('解散目前揪團', 'Dissolve Group Order') : t('離開目前揪團', 'Leave Group Order'),
+    message: g.isHost
+      ? t('確定要解散這個揪團嗎？你自己的餐點仍會保留在購物車內。', 'Dissolve this group? Your own items stay in your cart.')
+      : t('確定要離開這個揪團嗎？你自己的餐點仍會保留在購物車內。', 'Leave this group? Your items stay in your cart.'),
+    confirmText: g.isHost ? t('確定解散', 'Dissolve') : t('確定離開', 'Leave'),
+    danger: true
+  });
+  if (!ok) return;
+
+  const myOwnItems = (g.members && g.members[g.myMemberId] && Array.isArray(g.members[g.myMemberId].items))
+    ? JSON.parse(JSON.stringify(g.members[g.myMemberId].items))
+    : null;
+
+  pushGroupRoomToFirestore(g, { op: g.isHost ? 'dissolve' : 'leaveMember', targetMemberId: g.myMemberId });
+  stopGroupOrderSync();
+  state.groupOrder = null;
+  state.activeGroupCheckoutSnapshot = null;
+  state.groupOrderQrOpen = false;
+  try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
+  if (myOwnItems) {
+    state.cartItems = myOwnItems;
+    updateCartUI();
+  }
+  closeGroupOrderModal();
+  refreshGroupOrderUiElements();
+  showToast(g.isHost ? t('已解散揪團並回到個人點餐模式', 'Group dissolved') : t('已離開揪團並回到個人點餐模式', 'Left group order'));
+}
+
+function initGroupOrderFromUrlOrStorage() {
+  // 1. 恢復既有的進行中揪團
+  try {
+    const rawSaved = localStorage.getItem(GROUP_ORDER_ACTIVE_KEY);
+    if (rawSaved) {
+      const parsed = JSON.parse(rawSaved);
+      if (parsed && parsed.roomCode && parsed.status !== 'SUBMITTED' && (Date.now() - Number(parsed.updatedAt || 0) < 12 * 3600 * 1000)) {
+        state.groupOrder = parsed;
+        startGroupOrderSync(parsed.roomCode);
+      } else {
+        localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY);
+      }
+    }
+  } catch (e) {}
+
+  // 2. 處理 ?gadd=...（團主點開團員回傳的點餐連結直接匯入！）
+  const pendingImport = state.pendingGroupImportPayload;
+  const pendingCode = state.pendingGroupJoinCode;
+  if (pendingImport && state.groupOrder && (!pendingCode || state.groupOrder.roomCode === pendingCode)) {
+    state.pendingGroupImportPayload = '';
+    setTimeout(() => {
+      importParticipantPayloadToGroup(pendingImport);
+      openGroupOrderModal();
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        sp.delete('gadd');
+        const nextUrl = window.location.pathname + (sp.toString() ? '?' + sp.toString() : '');
+        window.history.replaceState({}, '', nextUrl);
+      } catch (e) {}
+    }, 250);
+    return;
+  }
+
+  // 3. 處理 ?group=MFG-XXXX 邀請連結：自動開啟加入彈窗並預填團號
+  if (pendingCode && state.routeMode === 'order') {
+    if (!state.groupOrder || state.groupOrder.roomCode !== pendingCode) {
+      setTimeout(() => {
+        if (state.selectedStoreId) {
+          openGroupOrderModal();
+        }
+      }, 280);
+    } else {
+      refreshGroupOrderUiElements();
+    }
+  } else if (state.groupOrder) {
+    refreshGroupOrderUiElements();
   }
 }

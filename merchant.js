@@ -120,7 +120,14 @@ var MerchantHardwarePrinter = {
           const meta = saved[rk];
           const r = this.routes[rk];
           if (!r || !meta || meta.transport !== 'serial' || r.port) continue;
-          const port = ports[meta.portIndex || 0];
+          const port = (meta.usbVendorId && meta.usbProductId)
+            ? ports.find(p => {
+                try {
+                  const info = p.getInfo ? p.getInfo() : {};
+                  return info.usbVendorId === meta.usbVendorId && info.usbProductId === meta.usbProductId;
+                } catch (e) { return false; }
+              }) || ports[meta.portIndex || 0]
+            : ports[meta.portIndex || 0];
           if (port) {
             try {
               if (!port.writable) await port.open({ baudRate: meta.baudRate || 9600 });
@@ -133,7 +140,36 @@ var MerchantHardwarePrinter = {
         }
       } catch (e) {}
     }
+    this._bindDisconnectListeners();
     return reconnectedCount;
+  },
+
+  _disconnectListenersBound: false,
+  _bindDisconnectListeners() {
+    if (this._disconnectListenersBound || typeof navigator === 'undefined') return;
+    this._disconnectListenersBound = true;
+    try {
+      if (navigator.usb && typeof navigator.usb.addEventListener === 'function') {
+        navigator.usb.addEventListener('disconnect', (evt) => {
+          Object.values(this.routes).forEach(r => {
+            if (r.device && evt && evt.device === r.device) {
+              r.device = null;
+              r.transport = '';
+            }
+          });
+        });
+      }
+      if (navigator.serial && typeof navigator.serial.addEventListener === 'function') {
+        navigator.serial.addEventListener('disconnect', (evt) => {
+          Object.values(this.routes).forEach(r => {
+            if (r.port && evt && (evt.target === r.port || evt.port === r.port)) {
+              r.port = null;
+              r.transport = '';
+            }
+          });
+        });
+      }
+    } catch (e) {}
   },
 
   async connect(routeKey = 'COUNTER', transport = 'usb') {
@@ -150,7 +186,16 @@ var MerchantHardwarePrinter = {
         r.port = port;
         r.device = null;
         r.transport = 'serial';
-        this.savePairedMeta(routeKey, { transport: 'serial', baudRate: 9600, portIndex: 0 });
+        let portIdx = 0;
+        let portInfo = {};
+        try {
+          const allPorts = await navigator.serial.getPorts();
+          const foundIdx = allPorts.indexOf(port);
+          if (foundIdx >= 0) portIdx = foundIdx;
+          if (typeof port.getInfo === 'function') portInfo = port.getInfo() || {};
+        } catch (e) {}
+        this.savePairedMeta(routeKey, { transport: 'serial', baudRate: 9600, portIndex: portIdx, usbVendorId: portInfo.usbVendorId || 0, usbProductId: portInfo.usbProductId || 0 });
+        this._bindDisconnectListeners();
         showToast(`${t(`已透過 WebSerial 連接「${r.label}」`, `Connected via WebSerial (${routeKey})`)}`);
         return true;
       }
@@ -169,6 +214,7 @@ var MerchantHardwarePrinter = {
       r.transport = 'usb';
       r.endpointOut = outEp ? outEp.endpointNumber : 1;
       this.savePairedMeta(routeKey, { transport: 'usb', vendorId: device.vendorId, productId: device.productId, productName: device.productName || '' });
+      this._bindDisconnectListeners();
       showToast(`${t(`已透過 WebUSB 連接「${r.label}」`, `Connected via WebUSB (${device.productName || routeKey})`)}`);
       return true;
     } catch (err) {
@@ -197,6 +243,9 @@ var MerchantHardwarePrinter = {
         return true;
       }
     } catch (e) {
+      r.device = null;
+      r.port = null;
+      r.transport = '';
       showToast(`${t('硬體出單傳輸異常', 'Printer transfer error')}：${e.message || e}`);
     }
     return false;
@@ -222,7 +271,7 @@ var MerchantHardwarePrinter = {
       totalHeight += 20;
 
       canvas.width = widthPx;
-      canvas.height = Math.min(2400, Math.max(48, totalHeight));
+      canvas.height = Math.max(48, totalHeight);
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = '#000000';
@@ -241,27 +290,37 @@ var MerchantHardwarePrinter = {
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       const bytesPerRow = widthPx / 8;
       const height = canvas.height;
-      const header = new Uint8Array([
-        0x1D, 0x76, 0x30, 0x00,
-        bytesPerRow & 0xFF, (bytesPerRow >> 8) & 0xFF,
-        height & 0xFF, (height >> 8) & 0xFF
-      ]);
-      const bitmap = new Uint8Array(bytesPerRow * height);
-      for (let row = 0; row < height; row++) {
-        for (let bx = 0; bx < bytesPerRow; bx++) {
-          let byteVal = 0;
-          for (let bit = 0; bit < 8; bit++) {
-            const px = bx * 8 + bit;
-            const idx = (row * widthPx + px) * 4;
-            const gray = imgData[idx] * 0.299 + imgData[idx + 1] * 0.587 + imgData[idx + 2] * 0.114;
-            if (gray < 160) byteVal |= (0x80 >> bit);
+      // 依 1024px 分段切片輸出 ESC/POS GS v 0，團購超長單據不截斷
+      const STRIP_H = 1024;
+      const stripChunks = [];
+      let totalChunkLen = 0;
+      for (let startY = 0; startY < height; startY += STRIP_H) {
+        const sliceH = Math.min(STRIP_H, height - startY);
+        const header = new Uint8Array([
+          0x1D, 0x76, 0x30, 0x00,
+          bytesPerRow & 0xFF, (bytesPerRow >> 8) & 0xFF,
+          sliceH & 0xFF, (sliceH >> 8) & 0xFF
+        ]);
+        const stripData = new Uint8Array(bytesPerRow * sliceH);
+        for (let row = 0; row < sliceH; row++) {
+          const absRow = startY + row;
+          for (let bx = 0; bx < bytesPerRow; bx++) {
+            let byteVal = 0;
+            for (let bit = 0; bit < 8; bit++) {
+              const px = bx * 8 + bit;
+              const idx = (absRow * widthPx + px) * 4;
+              const gray = imgData[idx] * 0.299 + imgData[idx + 1] * 0.587 + imgData[idx + 2] * 0.114;
+              if (gray < 160) byteVal |= (0x80 >> bit);
+            }
+            stripData[row * bytesPerRow + bx] = byteVal;
           }
-          bitmap[row * bytesPerRow + bx] = byteVal;
         }
+        stripChunks.push(header, stripData);
+        totalChunkLen += header.length + stripData.length;
       }
-      const out = new Uint8Array(header.length + bitmap.length);
-      out.set(header, 0);
-      out.set(bitmap, header.length);
+      const out = new Uint8Array(totalChunkLen);
+      let writeOff = 0;
+      stripChunks.forEach(ch => { out.set(ch, writeOff); writeOff += ch.length; });
       return out;
     } catch (e) {
       return null;
@@ -409,11 +468,19 @@ async function switchStoreTabMode(mode) {
     checkMerchantSecurityGate();
     return;
   }
-  // 二-1：一般收銀員 (STAFF) 欲進入財務營運分析或後台設定前，須經店長 PIN 現場覆核
+  // 二-1：一般收銀員 (STAFF) 欲進入財務營運分析或後台設定前，須經店長 PIN 現場覆核（離開高權限分頁時立即清除暫存覆核碼）
   if ((mode === 'analytics' || mode === 'settings') && !isCurrentMerchantManager()) {
-    const mgrAuth = await requestManagerPinOverride(mode === 'analytics' ? '檢視財務損益分析報表' : '進入店家核心設定中心');
-    if (!mgrAuth) return;
-    state.tempManagerOverridePin = mgrAuth.managerOverridePin;
+    const nowTs = Date.now();
+    const hasValidTempPin = Boolean(state.tempManagerOverridePin && (state.tempManagerOverrideExpTs || 0) > nowTs);
+    if (!hasValidTempPin) {
+      const mgrAuth = await requestManagerPinOverride(mode === 'analytics' ? '檢視財務損益分析報表' : '進入店家核心設定中心');
+      if (!mgrAuth) return;
+      state.tempManagerOverridePin = mgrAuth.managerOverridePin;
+      state.tempManagerOverrideExpTs = Date.now() + 5 * 60 * 1000;
+    }
+  } else if (mode !== 'analytics' && mode !== 'settings') {
+    state.tempManagerOverridePin = '';
+    state.tempManagerOverrideExpTs = 0;
   }
   state.storeTabMode = mode;
   syncUrlStateWithHistory(true);
@@ -435,17 +502,38 @@ function switchSettingsSubTab(sub) {
 
 function switchMerchantStore(storeId) {
   const prevStoreId = state.merchantStoreId;
+  const isDevValid = typeof isCurrentMerchantDeveloper === 'function' && isCurrentMerchantDeveloper() && isMerchantSessionValidNow();
+  // 非開發者若已有有效單店 Session，切換至其他店鋪前先鎖定確認，避免取消 PIN 時誤鎖原店
+  if (!isDevValid && prevStoreId && prevStoreId !== storeId && isMerchantSessionValidNow()) {
+    const targetStore = state.stores.find(s => s.id === storeId);
+    const prevTopSel = document.getElementById('storeTopSwitcher');
+    if (prevTopSel) prevTopSel.value = prevStoreId;
+    showToast(`${t(`切換至「${targetStore ? targetStore.name : storeId}」請先點擊右上角「鎖定後台」後再以該店 PIN 登入`, `Lock current session first before switching to "${targetStore ? trTerm(targetStore.name) : storeId}"`)}`);
+    return;
+  }
   state.merchantStoreId = storeId;
   try { localStorage.setItem('mealflow_last_merchant_store_id', storeId); } catch (e) {}
   state.posSelectedCategory = '全部';
   state.posCart = [];
   state.xpInlineModTargetCartIdx = -1;
   state.xpInlineModPreselect = {};
+  state.xp2SelectedCartIdx = -1;
+  state.xp2KeypadBuffer = '';
   state.posCashReceived = '';
+  state.posSplitCashAmount = '';
   state.posManualDiscount = 0;
   state.posDiscountPercent = 0;
   state.posServiceFeeRate = 0;
   state.posManualDiscountReason = '';
+  state.posDiscountOverridePin = '';
+  state.posCustomerNote = '';
+  state.posCustomerPhone = '';
+  state.posTaxId = '';
+  state.posFriedBagPref = '';
+  state.posLinePayOneTimeKey = '';
+  state.posLinePayManualConfirmed = false;
+  state.posLinePayManualRef = '';
+  state.posLastChangeBanner = null;
   state.analyticsCloudData = null;
   state.analyticsRangeOrders = null;
   state.analyticsOrdersLoading = false;
@@ -460,8 +548,7 @@ function switchMerchantStore(storeId) {
   if (topSel && topSel.value !== storeId) topSel.value = storeId;
   syncUrlStateWithHistory(true);
 
-  // A8：系統開發者角色 (DEVELOPER) 可無縫切換所有店鋪維護，不需重複輸入店家密碼！
-  if (typeof isCurrentMerchantDeveloper === 'function' && isCurrentMerchantDeveloper() && isMerchantSessionValidNow()) {
+  if (isDevValid) {
     const targetStore = state.stores.find(s => s.id === storeId);
     showToast(`${t(`開發者已切換至「${targetStore ? targetStore.name : storeId}」`, `Developer switched to "${targetStore ? trTerm(targetStore.name) : storeId}"`)}`);
     renderMerchantView();
@@ -470,7 +557,6 @@ function switchMerchantStore(storeId) {
     return;
   }
 
-  // #7：各店獨立密碼保護 — 非開發者切換店鋪時強制輸入新店密碼
   if (prevStoreId !== storeId || !isMerchantSessionValidNow()) {
     const targetStore = state.stores.find(s => s.id === storeId);
     showToast(`${t(`已切換至「${targetStore ? targetStore.name : storeId}」，請輸入該店專屬授權碼解鎖`, `Switched to "${targetStore ? trTerm(targetStore.name) : storeId}". Please enter store PIN.`)}`);
@@ -1111,13 +1197,17 @@ function toggleXpInlineModifierChoice(groupName, choiceLabel, groupType, maxSele
     const cartItem = state.posCart[targetIdx];
     const menuItem = (store.menus || []).find(m => String(m.id) === String(cartItem.id));
     if (!menuItem) return;
-    const nextSelections = applyInlineModToggleToSelections(cartItem.selections || {}, groupName, choiceLabel, groupType, maxSelect, qtyDelta);
-    if (nextSelections === (cartItem.selections || {})) return;
+    const curSels = cartItem.selections || {};
+    const nextSelections = applyInlineModToggleToSelections(curSels, groupName, choiceLabel, groupType, maxSelect, qtyDelta);
+    if (nextSelections === curSels) return;
     const extraTotal = calcMenuSelectionsExtraPriceForXp(menuItem, nextSelections);
+    const fullUnitPrice = Math.max(0, Number(menuItem.price) + extraTotal);
+    const itemDiscAmt = Math.max(0, Number(cartItem.itemDiscountAmount) || 0);
     const updatedItem = {
       ...cartItem,
       selections: nextSelections,
-      price: Math.max(0, Number(menuItem.price) + extraTotal)
+      origUnitPrice: cartItem.itemComp || itemDiscAmt > 0 ? fullUnitPrice : cartItem.origUnitPrice,
+      price: cartItem.itemComp ? 0 : Math.max(0, fullUnitPrice - itemDiscAmt)
     };
     mergeOrPushCartItem(state.posCart, updatedItem, targetIdx);
     const updatedSig = getItemSignature(updatedItem);
@@ -1752,7 +1842,7 @@ function xp2OpenCheckoutModal(preferredPay) {
     return;
   }
   const todayStr = getTodayDateStr();
-  if (getLockedShiftRecord(store.id, todayStr) && state.posTimeMode !== 'RESERVE') {
+  if (isPosShiftCurrentlyLocked(store.id, todayStr) && state.posTimeMode !== 'RESERVE') {
     showToast(`本店今日 (${todayStr}) 已完成交班日結鎖定`);
     return;
   }
@@ -1953,7 +2043,7 @@ function xp2RenderCheckoutModal() {
     ` : `
       <div class="xp2-co-lp-box">
         <div style="font-size:14px; font-weight:900; color:#065F46; margin-bottom:6px;">方式 1：掃碼槍刷 18 碼條碼（刷完自動出單）</div>
-        <input type="tel" maxlength="18" class="xp2-co-lp-input" placeholder="請刷顧客 18 碼付款碼..." value="${escapeHtml(state.posLinePayOneTimeKey || '')}" oninput="state.posLinePayOneTimeKey=this.value.replace(/\\D/g,'').slice(0,18); xp2RenderCheckoutModal();" onkeydown="if(event.key==='Enter' && this.value.replace(/\\D/g,'').length===18){ xp2ConfirmCheckout(); }">
+        <input type="tel" id="xp2LpOneTimeKeyInput" maxlength="18" class="xp2-co-lp-input" placeholder="請刷顧客 18 碼付款碼..." value="${escapeHtml(state.posLinePayOneTimeKey || '')}" oninput="state.posLinePayOneTimeKey=this.value.replace(/\\D/g,'').slice(0,18); this.value=state.posLinePayOneTimeKey; updateXp2CheckoutConfirmBtnState();" onkeydown="if(event.key==='Enter' && this.value.replace(/\\D/g,'').length===18){ xp2ConfirmCheckout(); }">
         <div style="font-size:14px; font-weight:900; color:#065F46; margin:8px 0 6px 0;">方式 2：立牌收款 — 點下方輸入顧客交易末 4 碼</div>
         <div class="xp2-taxid-display" style="margin-bottom:8px;">${cleanRef ? escapeHtml(cleanRef) : '<span style="color:#94A3B8; font-size:16px;">請點下方數字輸入 4 碼</span>'}</div>
         <div class="xp2-mini-pad">
@@ -1983,11 +2073,20 @@ function xp2RenderCheckoutModal() {
 
     <div class="xp2-modal-footer">
       <button type="button" class="xp2-modal-btn xp2-modal-btn-cancel" onclick="xp2CloseCheckoutModal()">✕ 返回</button>
-      <button type="button" class="xp2-modal-btn ${isLinePay ? 'xp2-modal-btn-lp' : 'xp2-modal-btn-ok'}" ${(isCashShort || (isLinePay && !isLpReady) || state.isPosSubmitting) ? 'disabled' : ''} onclick="xp2ConfirmCheckout()">
+      <button type="button" id="xp2ConfirmCheckoutBtn" class="xp2-modal-btn ${isLinePay ? 'xp2-modal-btn-lp' : 'xp2-modal-btn-ok'}" ${(isCashShort || (isLinePay && !isLpReady) || state.isPosSubmitting) ? 'disabled' : ''} onclick="xp2ConfirmCheckout()">
         ${isLinePay ? '確認 LINE Pay 送單出紙' : `確認現金收款出紙${changeAmt > 0 ? ` (找$${changeAmt})` : ''}`}
       </button>
     </div>
   `;
+}
+
+function updateXp2CheckoutConfirmBtnState() {
+  const btn = document.getElementById('xp2ConfirmCheckoutBtn');
+  if (!btn) return;
+  const otk = String(state.posLinePayOneTimeKey || '').replace(/\D/g, '');
+  const cleanRef = String(state.posLinePayManualRef || '').trim();
+  const isLpReady = otk.length === 18 || (Boolean(state.posLinePayManualConfirmed) && cleanRef.length >= 4);
+  btn.disabled = !isLpReady || Boolean(state.isPosSubmitting);
 }
 
 function renderXp2ClassicPosPanel(store) {
@@ -2560,8 +2659,9 @@ async function applyPosItemQuickDiscount(idx, mode, presetVal = 0) {
       ? parseInt(document.getElementById('posItemCustomOffInput')?.value || '0', 10)
       : Number(presetVal);
     const off = Math.min(origPrice, Math.max(0, isNaN(rawOff) ? 0 : rawOff));
-    if (off >= 10 && !isCurrentMerchantManager()) {
-      const mgr = await requestManagerPinOverride(t(`單品折扣 -NT$${off}`, `Item Discount -NT$${off}`));
+    const totalLineOff = off * Math.max(1, Number(it.qty) || 1);
+    if (totalLineOff >= 10 && !isCurrentMerchantManager()) {
+      const mgr = await requestManagerPinOverride(t(`單品折扣 -NT$${totalLineOff}`, `Item Discount -NT$${totalLineOff}`));
       if (!mgr) return;
       state.posDiscountOverridePin = mgr.managerOverridePin;
     }
@@ -2788,6 +2888,10 @@ function commitPosItemSplit() {
   state.posHeldOrders = [heldEntry, ...(state.posHeldOrders || [])].slice(0, 30);
   savePosHeldOrders(state.posHeldOrders);
   state.posCart = stayCart;
+  state.xpInlineModTargetCartIdx = -1;
+  state.xp2SelectedCartIdx = -1;
+  const staySub = stayCart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
+  if (state.posManualDiscount > staySub) state.posManualDiscount = staySub;
   closePosSplitBillModal();
   renderPosCashierPanel(store);
   showToast(`${t(`已拆出 NT$${splitTotal} 至掛單「${label}」`, `Moved NT$${splitTotal} to held ticket "${label}"`)}`);
@@ -2809,7 +2913,7 @@ function commitPosAaSplit(ways) {
       storeId: store.id,
       label: `AA (${i}/${n}) ${getTaipeiTimeHHMM()}`,
       createdAt: getTaipeiTimeHHMMSS(),
-      cart: [{ id: `AA_SPLIT_${i}`, name: `AA 分帳 (${i}/${n})`, baseName: `AA 分帳 (${i}/${n})`, basePrice: perPerson, price: perPerson, qty: 1, selections: {}, itemNote: origSummary.slice(0, 50) }],
+      cart: [{ id: `AA_SPLIT_${i}`, name: `AA 分帳 (${i}/${n})`, baseName: `AA 分帳 (${i}/${n})`, basePrice: perPerson, price: perPerson, qty: 1, selections: {}, itemNote: origSummary.slice(0, 50), isAaSplit: true }],
       dineType: state.posDineType,
       needCutlery: false,
       timeMode: 'NOW',
@@ -2828,7 +2932,7 @@ function commitPosAaSplit(ways) {
   state.posHeldOrders = [...newHeld, ...(state.posHeldOrders || [])].slice(0, 30);
   savePosHeldOrders(state.posHeldOrders);
   const firstShare = perPerson + remainder;
-  state.posCart = [{ id: 'AA_SPLIT_1', name: `AA 分帳 (1/${n})`, baseName: `AA 分帳 (1/${n})`, basePrice: firstShare, price: firstShare, qty: 1, selections: {}, itemNote: origSummary.slice(0, 50) }];
+  state.posCart = [{ id: 'AA_SPLIT_1', name: `AA 分帳 (1/${n})`, baseName: `AA 分帳 (1/${n})`, basePrice: firstShare, price: firstShare, qty: 1, selections: {}, itemNote: origSummary.slice(0, 50), isAaSplit: true }];
   state.posManualDiscount = 0;
   state.posDiscountPercent = 0;
   state.posServiceFeeRate = 0;
@@ -2906,7 +3010,14 @@ async function restorePosHeldOrder(holdId) {
   state.posCustomerNote = h.customerNote || '';
   state.posTaxId = h.taxId || '';
   state.posManualDiscount = Number(h.manualDiscount) || 0;
+  state.posDiscountPercent = Number(h.discountPercent) || 0;
+  state.posServiceFeeRate = Number(h.serviceFeeRate) || 0;
   state.posManualDiscountReason = h.manualDiscountReason || '';
+  state.posCashReceived = '';
+  state.posSplitCashAmount = '';
+  state.posFriedBagPref = '';
+  state.xpInlineModTargetCartIdx = -1;
+  state.xp2SelectedCartIdx = -1;
   closePosHeldOrdersModal();
   const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
   if (store) renderPosCashierPanel(store);
@@ -2938,7 +3049,7 @@ async function promptOpenShiftFloatModal() {
   if (!store) return;
   const todayStr = getTodayDateStr();
   const curSlot = state.activeShiftSlot || 'FULL';
-  const slotLabelMap = { MORNING: '早班 (00:00~14:59)', EVENING: '晚班 (15:00~23:59)', FULL: '全日班' };
+  const slotLabelMap = { MORNING: '早班 (00:00~14:29)', EVENING: '晚班 (14:30~23:59)', FULL: '全日班' };
   const formRes = await showAppFormModal({
     title: `開班點鈔登記（${todayStr}・${slotLabelMap[curSlot] || '全日班'}）`,
     message: `請登記「${store.name}」本班別值班人員與錢箱找零準備金：`,
@@ -3004,7 +3115,7 @@ function openPosTwoStepCheckoutModal() {
 
   const isReserve = state.posTimeMode === 'RESERVE';
   const todayStr = getTodayDateStr();
-  if (getLockedShiftRecord(store.id, todayStr) && !isReserve) {
+  if (isPosShiftCurrentlyLocked(store.id, todayStr) && !isReserve) {
     showToast(`本店今日 (${todayStr}) 已完成交班日結鎖定！請先於「交班日結單」解鎖。`);
     openShiftZReportModal();
     return;
@@ -3118,14 +3229,14 @@ function renderPosTwoStepCheckoutModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label class="field-label">${t('現金支付金額 ($)', 'Cash Portion ($)', '現金 ($)', '현금 금액 ($)')}</label>
-            <input type="number" class="select-input" min="1" max="${Math.max(1, finalTotal - 1)}" placeholder="${Math.floor(finalTotal / 2)}" value="${escapeHtml(state.posSplitCashAmount)}" oninput="state.posSplitCashAmount=this.value; renderPosTwoStepCheckoutModal();">
+            <input type="number" id="posSplitCashInput" class="select-input" min="1" max="${Math.max(1, finalTotal - 1)}" placeholder="${Math.floor(finalTotal / 2)}" value="${escapeHtml(state.posSplitCashAmount)}" oninput="state.posSplitCashAmount=this.value; updatePosTwoStepCheckoutLiveState();">
           </div>
           <div>
             <label class="field-label">${t('LINE Pay 補差額 ($)', 'LINE Pay Balance ($)', 'LINE Pay 残額 ($)', 'LINE Pay 차액 ($)')}</label>
-            <input type="text" class="select-input" disabled value="NT$ ${splitLinePayNum}" style="font-weight:900; color:#059669; background:#ECFDF5;">
+            <input type="text" id="posSplitLineBalanceDisplay" class="select-input" disabled value="NT$ ${splitLinePayNum}" style="font-weight:900; color:#059669; background:#ECFDF5;">
           </div>
         </div>
-        ${isSplitInvalid ? `<div style="font-size:0.74rem; color:var(--red); font-weight:800; margin-top:6px;">${t(`請輸入大於 $0 且小於 $${finalTotal} 的現金金額`, `Enter cash between $1 and $${finalTotal - 1}`)}</div>` : ''}
+        <div id="posSplitInvalidHint" style="font-size:0.74rem; color:var(--red); font-weight:800; margin-top:6px; display:${isSplitInvalid ? 'block' : 'none'};">${t(`請輸入大於 $0 且小於 $${finalTotal} 的現金金額`, `Enter cash between $1 and $${finalTotal - 1}`)}</div>
       </div>
     ` : ''}
 
@@ -3140,7 +3251,7 @@ function renderPosTwoStepCheckoutModal() {
 
         <label class="field-label" style="color:#065F46;">${t('方式 A：掃描顧客 LINE Pay 18 碼付款條碼 (OneTimeKey)', 'Option A: Scan 18-digit LINE Pay OneTimeKey', '方法A：18桁決済バーコードをスキャン', '방법 A: 고객 18자리 결제 바코드 스캔')}</label>
         <div style="display:flex; gap:6px; margin-bottom:10px;">
-          <input type="tel" id="posLpOneTimeKeyInput" maxlength="18" inputmode="numeric" class="select-input" style="flex:1; font-family:monospace; font-weight:900;" placeholder="${t('USB 掃碼槍直掃或輸入 18 碼', 'Scan or enter 18 digits')}" value="${escapeHtml(state.posLinePayOneTimeKey || '')}" oninput="state.posLinePayOneTimeKey=this.value.replace(/\\D/g,'').slice(0,18); renderPosTwoStepCheckoutModal();" onkeydown="if(event.key==='Enter' && this.value.replace(/\\D/g,'').length===18){ closePosTwoStepCheckoutModal(); submitMerchantPosOrder(); }">
+          <input type="tel" id="posLpOneTimeKeyInput" maxlength="18" inputmode="numeric" class="select-input" style="flex:1; font-family:monospace; font-weight:900;" placeholder="${t('USB 掃碼槍直掃或輸入 18 碼', 'Scan or enter 18 digits')}" value="${escapeHtml(state.posLinePayOneTimeKey || '')}" oninput="state.posLinePayOneTimeKey=this.value.replace(/\\D/g,'').slice(0,18); this.value=state.posLinePayOneTimeKey; updatePosTwoStepCheckoutLiveState();" onkeydown="if(event.key==='Enter' && this.value.replace(/\\D/g,'').length===18){ closePosTwoStepCheckoutModal(); submitMerchantPosOrder(); }">
           <button type="button" class="btn-tip-action" style="background:#065F46; white-space:nowrap; padding:8px 12px; font-size:0.78rem;" onclick="openPosLinePayScanner()">${t('鏡頭掃碼', 'Camera', 'カメラ', '카메라')}</button>
         </div>
 
@@ -3150,10 +3261,10 @@ function renderPosTwoStepCheckoutModal() {
             <span>${t('方式 B（靜態立牌）：我已核對顧客手機畫面顯示 LINE Pay 付款成功', 'Option B (Static QR): I verified payment succeeded on customer screen', '方法B（店頭QR）：顧客画面の決済完了を目視確認済', '방법 B(매장 QR): 고객 화면 결제 완료 확인함')}</span>
           </label>
           ${state.posLinePayManualConfirmed ? `
-            <input type="text" id="posLpManualRefInput" maxlength="12" class="select-input" style="font-family:monospace; font-weight:800;" placeholder="${t('輸入顧客交易編號末 4~8 碼 (必填防呆)', 'Last 4-8 digits of transaction ref (Required)')}" value="${escapeHtml(state.posLinePayManualRef || '')}" oninput="state.posLinePayManualRef=this.value.trim().slice(0,12); renderPosTwoStepCheckoutModal();">
+            <input type="text" id="posLpManualRefInput" maxlength="12" class="select-input" style="font-family:monospace; font-weight:800;" placeholder="${t('輸入顧客交易編號末 4~8 碼 (必填防呆)', 'Last 4-8 digits of transaction ref (Required)')}" value="${escapeHtml(state.posLinePayManualRef || '')}" oninput="state.posLinePayManualRef=this.value.trim().slice(0,12); updatePosTwoStepCheckoutLiveState();">
           ` : ''}
         </div>
-        ${!isLinePayReady ? `<div style="font-size:0.74rem; color:#B45309; font-weight:800; margin-top:6px;">${t('請掃描 18 碼付款條碼，或勾選確認並填入 4~8 碼交易末碼才可出單（防止未入帳誤點出單）', 'Scan 18-digit barcode OR confirm & enter 4-8 digit ref code to proceed.')}</div>` : ''}
+        <div id="posLpNotReadyHint" style="font-size:0.74rem; color:#B45309; font-weight:800; margin-top:6px; display:${!isLinePayReady ? 'block' : 'none'};">${t('請掃描 18 碼付款條碼，或勾選確認並填入 4~8 碼交易末碼才可出單（防止未入帳誤點出單）', 'Scan 18-digit barcode OR confirm & enter 4-8 digit ref code to proceed.')}</div>
       </div>
     ` : ''}
 
@@ -3164,6 +3275,30 @@ function renderPosTwoStepCheckoutModal() {
       </button>
     </div>
   `;
+}
+
+function updatePosTwoStepCheckoutLiveState() {
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (!store) return;
+  const { finalTotal } = calcCurrentPosTotals(store);
+  const cashReceivedNum = state.posCashReceived !== '' ? parseFloat(state.posCashReceived) : finalTotal;
+  const isCashShort = state.posPayment === '現場現金' && state.posCashReceived !== '' && cashReceivedNum < finalTotal;
+  const splitCashNum = Math.min(finalTotal, Math.max(0, parseInt(state.posSplitCashAmount || '0', 10) || 0));
+  const splitLinePayNum = Math.max(0, finalTotal - splitCashNum);
+  const isSplitInvalid = state.posPayment === '複合付款' && (splitCashNum <= 0 || splitLinePayNum <= 0);
+  const needsLinePayVerify = state.posPayment === 'LINE Pay' || (state.posPayment === '複合付款' && splitLinePayNum > 0);
+  const otkClean = String(state.posLinePayOneTimeKey || '').replace(/\D/g, '');
+  const manualRefClean = String(state.posLinePayManualRef || '').trim();
+  const isLinePayReady = !needsLinePayVerify || otkClean.length === 18 || (Boolean(state.posLinePayManualConfirmed) && manualRefClean.length >= 4);
+
+  const balEl = document.getElementById('posSplitLineBalanceDisplay');
+  if (balEl) balEl.value = `NT$ ${splitLinePayNum}`;
+  const splitHintEl = document.getElementById('posSplitInvalidHint');
+  if (splitHintEl) splitHintEl.style.display = isSplitInvalid ? 'block' : 'none';
+  const lpHintEl = document.getElementById('posLpNotReadyHint');
+  if (lpHintEl) lpHintEl.style.display = !isLinePayReady ? 'block' : 'none';
+  const confirmBtn = document.getElementById('posFinalConfirmCheckoutBtn');
+  if (confirmBtn) confirmBtn.disabled = Boolean(isCashShort || isSplitInvalid || !isLinePayReady || state.isPosSubmitting);
 }
 
 async function openPosLinePayScanner() {
@@ -3390,14 +3525,26 @@ function setPosFontSize(size) {
 function calcCurrentPosTotals(store) {
   const storeCutleryPrice = store.cutleryPrice !== undefined ? Number(store.cutleryPrice) : 1;
   const subtotal = state.posCart.reduce((sum, i) => sum + (Number(i.price) || 0) * (i.qty || 1), 0);
+  const totalQty = state.posCart.reduce((sum, i) => sum + (Number(i.qty) || 1), 0);
+  const isAaSplitCart = state.posCart.length > 0 && state.posCart.every(i => i && (i.isAaSplit || String(i.id || '').startsWith('AA_SPLIT_')));
   const cutleryFee = (subtotal > 0 && state.posNeedCutlery) ? storeCutleryPrice : 0;
-  const takeoutFee = (subtotal > 0 && state.posDineType === '外帶自取') ? 1 : 0;
+  // 依店家規定（如趙班長僅麵食可選外帶 +$1，其餘餐點內用不收外帶費）且 AA 分帳已含總價不重複加收
+  const hasNoodleInPos = typeof cartHasNoodleItems === 'function' ? cartHasNoodleItems(state.posCart, store) : true;
+  const takeoutFee = (subtotal > 0 && !isAaSplitCart && hasNoodleInPos && state.posDineType === '外帶自取') ? 1 : 0;
   const isReserve = state.posTimeMode === 'RESERVE';
-  const promoActive = isStorePromoActive(store, isReserve, state.posReserveTime);
-  const promoDiscount = (subtotal >= AI_DISCOUNT_MIN_SUBTOTAL && promoActive && store.promoMode === 'discount')
-    ? Math.min(subtotal, Number(store.promoDiscount) || 10)
-    : 0;
-  const comboEval = typeof evaluateComboDiscounts === 'function'
+  const promoActive = !isAaSplitCart && isStorePromoActive(store, isReserve, state.posReserveTime);
+  const minSpend = store.promoMinSubtotal !== undefined ? Math.max(0, Number(store.promoMinSubtotal) || 0) : AI_DISCOUNT_MIN_SUBTOTAL;
+  let promoDiscount = 0;
+  if (promoActive && subtotal >= minSpend) {
+    if (store.promoMode === 'discount') {
+      promoDiscount = Math.min(subtotal, Math.max(0, Number(store.promoDiscount) || 10));
+    } else if (store.promoMode === 'second_discount' && totalQty >= 2) {
+      const pairs = Math.floor(totalQty / 2);
+      const perPairOff = Math.max(1, Number(store.secondItemDiscount || store.promoDiscount || 10));
+      promoDiscount = Math.min(subtotal, pairs * perPairOff);
+    }
+  }
+  const comboEval = (!isAaSplitCart && typeof evaluateComboDiscounts === 'function')
     ? evaluateComboDiscounts(store, state.posCart)
     : { totalDiscount: 0, appliedRules: [] };
   const comboDiscount = Math.min(Math.max(0, subtotal - promoDiscount), comboEval.totalDiscount || 0);
@@ -3600,9 +3747,14 @@ async function retryMerchantOfflineSyncNow() {
   }
 }
 
+function sanitizeHexColorSafe(rawColor) {
+  const c = String(rawColor || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : '';
+}
+
 function renderPosCashierPanel(store) {
   const panel = document.getElementById('storePanel-pos');
-  if (!panel) return;
+  if (!panel || !store) return;
 
   if (state.xp2Mode && typeof renderXp2ClassicPosPanel === 'function') {
     renderXp2ClassicPosPanel(store);
@@ -3663,7 +3815,7 @@ function renderPosCashierPanel(store) {
   }
 
   const nextPreviewSeq = generatePreviewNextSeq(store.id, isReserve ? state.posReserveDate : todayStr);
-  const lockedShiftInfo = getLockedShiftRecord(store.id, todayStr);
+  const lockedShiftInfo = isPosShiftCurrentlyLocked(store.id, todayStr);
   const openedShiftInfo = getOpenedShiftRecord(store.id, todayStr);
   const isBlockedByShiftLock = Boolean(lockedShiftInfo && !isReserve);
   const heldCount = (state.posHeldOrders || []).filter(h => h.storeId === store.id).length;
@@ -3673,10 +3825,11 @@ function renderPosCashierPanel(store) {
   const canFastPay = state.posCart.length > 0 && !state.isPosSubmitting && !isBlockedByShiftLock;
 
   const changeBanner = state.posLastChangeBanner;
+  const safeBannerNum = changeBanner ? escapeHtml(changeBanner.pickupNumber) : '';
   const changeBannerHtml = changeBanner ? `
     <div class="pos-change-banner" id="posChangeBanner">
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-        <span style="font-weight:950; font-size:0.9rem;">${t(`已出單 #${changeBanner.pickupNumber}`, `Order #${changeBanner.pickupNumber} Sent`, `発券済 #${changeBanner.pickupNumber}`, `출식 완료 #${changeBanner.pickupNumber}`)}</span>
+        <span style="font-weight:950; font-size:0.9rem;">${t(`已出單 #${safeBannerNum}`, `Order #${safeBannerNum} Sent`, `発券済 #${safeBannerNum}`, `출식 완료 #${safeBannerNum}`)}</span>
         <span style="font-size:0.82rem; opacity:0.92;">${t('實收', 'Paid', '預り', '받은금액')} $${changeBanner.cashReceived}</span>
         <span class="pos-change-banner-amt">${t('找零', 'Change', 'お釣り', '거스름돈')} NT$ ${changeBanner.changeAmount}</span>
       </div>
@@ -3814,7 +3967,7 @@ function renderPosCashierPanel(store) {
                 const hasOpts = m.options && Object.keys(m.options).length > 0;
                 const isSoldOut = Boolean(m.soldOut);
                 const hasDailyLimit = Number(m.dailyLimit) > 0 && m.remainingToday !== null && m.remainingToday !== undefined;
-                const tileAccent = m.tileColor ? `border-top:4px solid ${escapeHtml(m.tileColor)};` : '';
+                const tileAccent = sanitizeHexColorSafe(m.tileColor) ? `border-top:4px solid ${sanitizeHexColorSafe(m.tileColor)};` : '';
                 return `
                   <div class="pos-dish-tile ${isSoldOut ? 'sold-out' : ''}" style="${tileAccent}" onclick="handleMenuItemClick(${escapeJsAttr(m.id)}, true)">
                     <div>
@@ -3843,7 +3996,7 @@ function renderPosCashierPanel(store) {
               const hasOpts = m.options && Object.keys(m.options).length > 0;
               const isSoldOut = Boolean(m.soldOut);
               const hasDailyLimit = Number(m.dailyLimit) > 0 && m.remainingToday !== null && m.remainingToday !== undefined;
-              const tileAccent = m.tileColor ? `border-top:4px solid ${escapeHtml(m.tileColor)};` : '';
+              const tileAccent = sanitizeHexColorSafe(m.tileColor) ? `border-top:4px solid ${sanitizeHexColorSafe(m.tileColor)};` : '';
               return `
                 <div class="pos-dish-tile ${isSoldOut ? 'sold-out' : ''}" style="${tileAccent}" onclick="handleMenuItemClick(${escapeJsAttr(m.id)}, true)">
                   <div>
@@ -3869,7 +4022,7 @@ function renderPosCashierPanel(store) {
               const fullIdx = (store.menus || []).findIndex(x => String(x.id) === String(m.id));
               const isSoldOut = Boolean(m.soldOut);
               const hasDailyLimit = Number(m.dailyLimit) > 0 && m.remainingToday !== null && m.remainingToday !== undefined;
-              const tileAccent = m.tileColor ? `border-top:3px solid ${escapeHtml(m.tileColor)};` : '';
+              const tileAccent = sanitizeHexColorSafe(m.tileColor) ? `border-top:3px solid ${sanitizeHexColorSafe(m.tileColor)};` : '';
               return `
                 <div class="pos-dish-tile is-dense-tile ${isSoldOut ? 'sold-out' : ''}" style="${tileAccent}" onclick="handlePosTileClick(${escapeJsAttr(m.id)}, ${fullIdx}, event)">
                   <div class="pos-tile-name" data-dish-name="1">${escapeHtml(trDishName(m))}</div>
@@ -4095,7 +4248,7 @@ async function submitMerchantPosOrder(opts = {}) {
 
   const isReserve = state.posTimeMode === 'RESERVE';
   const todayStr = getTodayDateStr();
-  const lockedShiftInfo = getLockedShiftRecord(store.id, todayStr);
+  const lockedShiftInfo = isPosShiftCurrentlyLocked(store.id, todayStr);
   if (lockedShiftInfo && !isReserve) {
     showToast(`${t(`本店今日 (${todayStr}) 已完成交班日結鎖定！請先於日結單解鎖。`, `Shift locked for ${todayStr}. Unlock Z-Report first.`)}`);
     openShiftZReportModal();
@@ -4207,17 +4360,26 @@ async function submitMerchantPosOrder(opts = {}) {
       });
     });
 
-    if (promoActive && (store.promoMode === 'gift' || store.promoMode === 'freebie') && store.promoText && subtotal >= AI_DISCOUNT_MIN_SUBTOTAL) {
-      structuredItems.push(normalizeOrderItemEntry({
-        id: 'GIFT-AI',
-        baseName: `${store.promoText} (贈品)`,
-        basePrice: 0,
-        price: 0,
-        qty: 1,
-        selections: {},
-        isGift: true,
-        snapshotAtTs: Date.now()
-      }));
+    const posGiftMinSpend = store.promoMinSubtotal !== undefined ? Math.max(0, Number(store.promoMinSubtotal) || 0) : AI_DISCOUNT_MIN_SUBTOTAL;
+    if (promoActive && (store.promoMode === 'gift' || store.promoMode === 'freebie') && subtotal >= posGiftMinSpend) {
+      const giftMenuObj = store.giftMenuItemId
+        ? (store.menus || []).find(m => String(m.id) === String(store.giftMenuItemId))
+        : null;
+      if (!giftMenuObj || !giftMenuObj.soldOut) {
+        const giftLabel = giftMenuObj ? `${giftMenuObj.name} (贈品)` : (store.promoText ? `${store.promoText} (贈品)` : '');
+        if (giftLabel) {
+          structuredItems.push(normalizeOrderItemEntry({
+            id: giftMenuObj ? giftMenuObj.id : 'GIFT-AI',
+            baseName: giftLabel,
+            basePrice: 0,
+            price: 0,
+            qty: 1,
+            selections: {},
+            isGift: true,
+            snapshotAtTs: Date.now()
+          }));
+        }
+      }
     }
 
     const pickupTimeSlot = isReserve
@@ -4318,6 +4480,7 @@ async function submitMerchantPosOrder(opts = {}) {
     state.posLinePayManualRef = '';
     renderMerchantView();
 
+    let isNetworkOfflineError = false;
     try {
       const res = await fetch(GAS_URL, {
         method: 'POST',
@@ -4353,13 +4516,36 @@ async function submitMerchantPosOrder(opts = {}) {
         showToast(`${t(`櫃檯出單 #${draftOrder.pickupNumber}`, `Order #${draftOrder.pickupNumber} placed`)}${silentPrinted ? ` (${t('已靜默出單', 'Printed')})` : ''}${changeAmount > 0 ? ` · ${t(`找零 NT$${changeAmount}`, `Change NT$${changeAmount}`)}` : ''}`);
         return;
       }
-    } catch (e) {}
-
-    const offlineSilentPrinted = await MerchantHardwarePrinter.printOrderByStationRoutes(draftOrder, true);
-    if (!offlineSilentPrinted && state.posAutoShowReceiptModal) {
-      openReceiptPrintModal(draftOrder.orderId);
+      // 明確區分「伺服器業務拒絕」與「網路斷線」：業務拒絕不可當成離線單重複送出或靜默出紙！
+      const rejectMsg = translateServerError((data && data.message) || '伺服器拒絕此筆櫃檯訂單');
+      state.orders = state.orders.filter(x => x.orderId !== draftOrder.orderId);
+      delete state.pendingLocalOrdersMap[draftOrder.orderId];
+      if (state.posLastChangeBanner && state.posLastChangeBanner.orderId === draftOrder.orderId) {
+        state.posLastChangeBanner = null;
+      }
+      saveCachedOrders(state.orders);
+      renderMerchantView();
+      if (verifiedLinePayTxId) {
+        await showAppAlertModal({
+          title: '⚠️ LINE Pay 已扣款但建單遭拒絕',
+          message: `原因：${rejectMsg}\n\nLINE Pay 交易編號：${verifiedLinePayTxId}\n金額：NT$ ${linePayDueAmt}\n\n請立刻保留此交易編號並於 LINE Pay 後台核對退款或人工補單，切勿忽略！`,
+          confirmText: '我已記下交易編號'
+        });
+      } else {
+        showToast(`出單失敗（已攔截，未建立離線單）：${rejectMsg}`);
+      }
+      return;
+    } catch (e) {
+      isNetworkOfflineError = true;
     }
-    showToast(`${t(`離線開單 #${draftOrder.pickupNumber}（連線恢復後原號同步）`, `Offline order #${draftOrder.pickupNumber} queued`)}`);
+
+    if (isNetworkOfflineError) {
+      const offlineSilentPrinted = await MerchantHardwarePrinter.printOrderByStationRoutes(draftOrder, true);
+      if (!offlineSilentPrinted && state.posAutoShowReceiptModal) {
+        openReceiptPrintModal(draftOrder.orderId);
+      }
+      showToast(`${t(`離線開單 #${draftOrder.pickupNumber}（連線恢復後原號同步）`, `Offline order #${draftOrder.pickupNumber} queued`)}`);
+    }
   } finally {
     state.isPosSubmitting = false;
     renderMerchantView();
@@ -4381,10 +4567,26 @@ function updateShiftSettlementField(field, val) {
     state.shiftCashierName = String(val || '').trim();
     try { localStorage.setItem('mealflow_shift_cashier', state.shiftCashierName); } catch (e) {}
   }
-  openShiftZReportModal();
+  openShiftZReportModal(true);
 }
 
-// 一-5：多班別交班切換 (CURRENT_OPEN / MORNING: 00:00~14:59 / EVENING: 15:00~23:59 / FULL: 全日)
+// 一-5：多班別交班切換 (CURRENT_OPEN / MORNING: 00:00~14:29 / EVENING: 14:30~23:59 / FULL: 全日)
+function normalizeLocalShiftSlotKey(slot) {
+  const upper = String(slot || state?.activeShiftSlot || 'FULL').trim().toUpperCase();
+  if (upper === 'CURRENT_OPEN') return 'FULL';
+  return ['MORNING', 'EVENING', 'FULL'].includes(upper) ? upper : 'FULL';
+}
+
+function isPosShiftCurrentlyLocked(storeId, dateStr) {
+  const cleanDate = normalizeDateStr(dateStr || getTodayDateStr());
+  const fullLock = getLockedShiftRecord(storeId, cleanDate, 'FULL');
+  if (fullLock) return fullLock;
+  const now = getTaipeiDateObj();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const currentTimeSlot = nowMins < (14 * 60 + 30) ? 'MORNING' : 'EVENING';
+  return getLockedShiftRecord(storeId, cleanDate, currentTimeSlot);
+}
+
 function setActiveShiftSlot(slot) {
   const upper = String(slot || '').toUpperCase();
   const clean = ['CURRENT_OPEN', 'MORNING', 'EVENING', 'FULL'].includes(upper) ? upper : 'FULL';
@@ -4394,10 +4596,12 @@ function setActiveShiftSlot(slot) {
 }
 
 function isOrderInShiftSlot(order, shiftSlot) {
-  if (!shiftSlot || shiftSlot === 'FULL') return true;
-  const h = parseOrderHour(order);
-  if (shiftSlot === 'MORNING') return h < 15;
-  if (shiftSlot === 'EVENING') return h >= 15;
+  if (!shiftSlot || shiftSlot === 'FULL' || shiftSlot === 'CURRENT_OPEN') return true;
+  const tStr = normalizeTimeStr(order && (order.createdAt || order.pickupTime), '12:00');
+  const parts = tStr.split(':');
+  const totalMins = (parseInt(parts[0], 10) || 12) * 60 + (parseInt(parts[1], 10) || 0);
+  if (shiftSlot === 'MORNING') return totalMins < (14 * 60 + 30);
+  if (shiftSlot === 'EVENING') return totalMins >= (14 * 60 + 30);
   return true;
 }
 
@@ -4405,7 +4609,8 @@ async function lockTodayShiftSettlement(expectedDrawerCash, actualCounted, varia
   const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
   if (!store) return;
   const shiftDate = normalizeDateStr(state.shiftReportDate || getTodayDateStr());
-  const slot = state.activeShiftSlot || 'FULL';
+  const rawSlot = state.activeShiftSlot || 'FULL';
+  const slot = normalizeLocalShiftSlotKey(rawSlot);
   const compKey = makeShiftCompositeKey(shiftDate, slot);
   const cashier = state.shiftCashierName || state.merchantStaffName || '值班店長';
   const lockKey = `mealflow_shift_locked_${store.id}_${compKey}`;
@@ -4473,7 +4678,7 @@ async function unlockTodayShiftSettlement() {
   }
 
   const shiftDate = normalizeDateStr(state.shiftReportDate || getTodayDateStr());
-  const slot = state.activeShiftSlot || 'FULL';
+  const slot = normalizeLocalShiftSlotKey(state.activeShiftSlot || 'FULL');
   const compKey = makeShiftCompositeKey(shiftDate, slot);
   const reason = await showAppPromptModal({
     title: `解除交班日結鎖定 (${shiftDate}・${slot})`,
@@ -4518,11 +4723,12 @@ async function unlockTodayShiftSettlement() {
   } catch (e) {}
 }
 
-function addShiftPettyCashEntry() {
+async function addShiftPettyCashEntry() {
   const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
   if (!store) return;
   const shiftDate = normalizeDateStr(state.shiftReportDate || getTodayDateStr());
-  if (getLockedShiftRecord(store.id, shiftDate)) {
+  const localSlot = normalizeLocalShiftSlotKey(state.activeShiftSlot || 'FULL');
+  if (getLockedShiftRecord(store.id, shiftDate, localSlot)) {
     showToast('本班已完成關班鎖定，如需新增零用金收支請先解鎖！');
     return;
   }
@@ -4537,7 +4743,7 @@ function addShiftPettyCashEntry() {
     showToast('請輸入零用金用途或事由（例如：買冰塊、買塑膠袋、補百元鈔）！');
     return;
   }
-  const entries = [...getShiftPettyCashEntries(store.id, shiftDate)];
+  const entries = [...getShiftPettyCashEntries(store.id, shiftDate, localSlot)];
   const newEntry = {
     id: 'PC-' + Date.now().toString(36).toUpperCase(),
     type: typeVal === 'IN' ? 'IN' : 'OUT',
@@ -4547,7 +4753,7 @@ function addShiftPettyCashEntry() {
     time: getTaipeiTimeHHMMSS()
   };
   entries.push(newEntry);
-  saveShiftPettyCashEntries(store.id, shiftDate, entries);
+  await saveShiftPettyCashEntries(store.id, shiftDate, entries, localSlot);
   recordMerchantAuditLog(
     newEntry.type === 'OUT' ? '錢箱零用金支出 (Payout)' : '錢箱零用金補入 (Pay-in)',
     `${newEntry.type === 'OUT' ? '-' : '+'}NT$${amtVal}（營業日 ${shiftDate}・事由：${noteVal}）`
@@ -4556,16 +4762,17 @@ function addShiftPettyCashEntry() {
   showToast(`已記錄錢箱零用金${newEntry.type === 'OUT' ? '支出 -$' : '補入 +$'}${amtVal} (${noteVal})！`);
 }
 
-function removeShiftPettyCashEntry(entryId) {
+async function removeShiftPettyCashEntry(entryId) {
   const store = state.stores.find(s => s.id === state.merchantStoreId) || state.stores[0];
   if (!store) return;
   const shiftDate = normalizeDateStr(state.shiftReportDate || getTodayDateStr());
-  if (getLockedShiftRecord(store.id, shiftDate)) {
+  const localSlot = normalizeLocalShiftSlotKey(state.activeShiftSlot || 'FULL');
+  if (getLockedShiftRecord(store.id, shiftDate, localSlot)) {
     showToast('本班已完成關班鎖定，無法刪除零用金紀錄！');
     return;
   }
-  const entries = getShiftPettyCashEntries(store.id, shiftDate).filter(e => e.id !== entryId);
-  saveShiftPettyCashEntries(store.id, shiftDate, entries);
+  const entries = getShiftPettyCashEntries(store.id, shiftDate, localSlot).filter(e => e.id !== entryId);
+  await saveShiftPettyCashEntries(store.id, shiftDate, entries, localSlot);
   recordMerchantAuditLog('刪除錢箱零用金紀錄', `已移除零用金紀錄 (${shiftDate}・${entryId})`);
   openShiftZReportModal();
 }
@@ -4701,7 +4908,12 @@ function openShiftZReportModal(skipCloudFetch = false) {
     : refundedOrders
       .filter(o => String(o.refundMethod || o.paymentMethod).includes('現金') || String(o.refundMethod || o.paymentMethod).includes('付現'))
       .reduce((s, o) => s + (Number(o.refundAmount) || Number(o.finalTotal) || 0), 0);
-  const partialCashRefundSum = cloudZ ? Number(cloudZ.partialRefundTotal || 0) : paidOrders.reduce((s, o) => s + (Number(o.partialRefundTotal) || 0), 0);
+  const partialCashRefundSum = cloudZ
+    ? Number(cloudZ.partialRefundTotal || 0)
+    : cashOrders.reduce((s, o) => s + (Number(o.partialRefundTotal) || 0), 0);
+  const takeoutFeeSum = cloudZ
+    ? Number(cloudZ.takeoutFeeSum || 0)
+    : paidOrders.reduce((s, o) => s + (Number(o.takeoutFee) || 0), 0);
 
   const pettyEntries = (cloudZ && Array.isArray(cloudZ.pettyCashEntries) && cloudZ.pettyCashEntries.length > 0 && !isTodayShift)
     ? cloudZ.pettyCashEntries
@@ -4712,9 +4924,10 @@ function openShiftZReportModal(skipCloudFetch = false) {
   const openingFloat = (!isTodayShift && cloudZ && Number(cloudZ.openingFloat) > 0)
     ? Math.max(0, Number(cloudZ.openingFloat) || 0)
     : Math.max(0, Number(state.shiftOpeningFloat) || (cloudZ ? Number(cloudZ.openingFloat || 0) : 0));
+  // 現金營業淨入帳 (cashNetTotal) 本身已排除退單並採用改單後最新 finalTotal，絕不重複扣除 cashRefundSum / partialCashRefundSum！
   const expectedTotalCashInDrawer = Math.max(
     0,
-    Math.round(openingFloat + cashNetTotal + pettyCashInSum - pettyCashOutSum - cashRefundSum - partialCashRefundSum)
+    Math.round(openingFloat + cashNetTotal + pettyCashInSum - pettyCashOutSum)
   );
   const actualCountedNum = state.shiftActualCountedCash !== '' ? Math.max(0, Number(state.shiftActualCountedCash) || 0) : expectedTotalCashInDrawer;
   const cashVariance = actualCountedNum - expectedTotalCashInDrawer;
@@ -4818,7 +5031,7 @@ function openShiftZReportModal(skipCloudFetch = false) {
         ${lockedShiftInfo ? `
           <div style="background:#ECFDF5; border:1.5px solid #10B981; color:#065F46; padding:10px 12px; border-radius:10px; font-size:0.78rem; font-weight:800; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div>
- ${t(`本班已完成關班鎖定（時間：${lockedShiftInfo.lockedAt} ・ 經手人：${lockedShiftInfo.cashier}）`, `Shift locked (${lockedShiftInfo.lockedAt} · ${lockedShiftInfo.cashier})`)}
+ ${t(`本班已完成關班鎖定（時間：${escapeHtml(lockedShiftInfo.lockedAt)} ・ 經手人：${escapeHtml(lockedShiftInfo.cashier)}）`, `Shift locked (${escapeHtml(lockedShiftInfo.lockedAt)} · ${escapeHtml(lockedShiftInfo.cashier)})`)}
             </div>
             <button type="button" onclick="unlockTodayShiftSettlement()" style="border:1px solid #059669; background:#FFFFFF; color:#065F46; padding:5px 10px; border-radius:6px; font-size:0.74rem; font-weight:900; cursor:pointer;">
  ${t('店長授權解鎖重結', 'Manager Unlock')}
@@ -4856,6 +5069,7 @@ function openShiftZReportModal(skipCloudFetch = false) {
         <table class="z-report-table">
           <tr><td>${t('餐點商品毛銷售額', 'Gross Sales')}</td><td>NT$ ${foodGrossSubtotal.toLocaleString()}</td></tr>
           <tr><td>${t('一次性環保餐具費', 'Cutlery Fee')}</td><td>+NT$ ${cutleryFeeSum.toLocaleString()}</td></tr>
+          ${takeoutFeeSum > 0 ? `<tr><td>${t('外帶包裝盒費', 'Takeout Fee')}</td><td>+NT$ ${takeoutFeeSum.toLocaleString()}</td></tr>` : ''}
           ${serviceFeeSum > 0 ? `<tr><td>${t('服務費收入', 'Service Fee')}</td><td>+NT$ ${serviceFeeSum.toLocaleString()}</td></tr>` : ''}
           <tr><td>${t('優惠 / 折讓合計', 'Total Discounts')}</td><td>-NT$ ${(promoDiscountSum + manualDiscountSum).toLocaleString()}</td></tr>
           <tr style="border-top:1px solid #000; font-size:0.92rem;"><td><strong>${t('當班實收淨營業額', 'Net Paid Revenue')}</strong></td><td><strong>NT$ ${netRevenue.toLocaleString()}</strong></td></tr>
@@ -4866,12 +5080,12 @@ function openShiftZReportModal(skipCloudFetch = false) {
         <div style="font-size:0.8rem; font-weight:900; margin-bottom:4px;">${t('【二、錢箱現金收付與盤點核對】', '[2. Cash Drawer Reconciliation]')}</div>
         <table class="z-report-table">
           <tr><td>${t('開店找零準備金', 'Opening Float')}</td><td>NT$ ${openingFloat.toLocaleString()}</td></tr>
-          <tr><td>${t('現金營業淨入帳', 'Net Cash Sales')}</td><td>+NT$ ${cashNetTotal.toLocaleString()}</td></tr>
-          ${cashRefundSum > 0 ? `<tr><td>${t('現金退單退款', 'Cash Refunds')}</td><td>-NT$ ${cashRefundSum.toLocaleString()}</td></tr>` : ''}
-          ${partialCashRefundSum > 0 ? `<tr><td>${t('改單部分退現', 'Partial Refunds')}</td><td>-NT$ ${partialCashRefundSum.toLocaleString()}</td></tr>` : ''}
-          ${totalExtraSurchargeSum > 0 ? `<tr><td>${t('改單補收差額', 'Add-on Extra')}</td><td>+NT$ ${totalExtraSurchargeSum.toLocaleString()}</td></tr>` : ''}
+          <tr><td>${t('現金營業淨入帳（已淨計退改單）', 'Net Cash Sales')}</td><td>+NT$ ${cashNetTotal.toLocaleString()}</td></tr>
           ${pettyCashInSum > 0 ? `<tr><td>${t('中途零用金補入', 'Petty Cash In')}</td><td>+NT$ ${pettyCashInSum.toLocaleString()}</td></tr>` : ''}
           ${pettyCashOutSum > 0 ? `<tr><td>${t('中途零用金支出', 'Petty Cash Out')}</td><td>-NT$ ${pettyCashOutSum.toLocaleString()}</td></tr>` : ''}
+          ${cashRefundSum > 0 ? `<tr style="color:#64748B;"><td>　${t('↳ 備查：現金退單退款（未計入淨額）', '↳ Ref: Cash Refunds (excluded above)')}</td><td>NT$ ${cashRefundSum.toLocaleString()}</td></tr>` : ''}
+          ${partialCashRefundSum > 0 ? `<tr style="color:#64748B;"><td>　${t('↳ 備查：改單部分退現（已扣於淨額）', '↳ Ref: Partial Refunds (netted above)')}</td><td>NT$ ${partialCashRefundSum.toLocaleString()}</td></tr>` : ''}
+          ${totalExtraSurchargeSum > 0 ? `<tr style="color:#64748B;"><td>　${t('↳ 備查：改單補收差額（已含於淨額）', '↳ Ref: Add-on Extra (included above)')}</td><td>NT$ ${totalExtraSurchargeSum.toLocaleString()}</td></tr>` : ''}
           <tr style="border-top:1px dashed #000;"><td><strong>${t('錢箱應有現金總額', 'Expected Drawer Cash')}</strong></td><td><strong>NT$ ${expectedTotalCashInDrawer.toLocaleString()}</strong></td></tr>
           <tr><td>${t('櫃檯實際清點現金', 'Actual Counted Cash')}</td><td>NT$ ${actualCountedNum.toLocaleString()}</td></tr>
           <tr style="border-top:1px solid #000;"><td><strong>${t('盤點差額 (短溢)', 'Drawer Variance')}</strong></td><td><strong>${cashVariance === 0 ? `NT$ 0 (${t('帳實相符', 'Balanced')})` : (cashVariance > 0 ? `+NT$ ${cashVariance} (${t('溢收', 'Over')})` : `-NT$ ${Math.abs(cashVariance)} (${t('短少', 'Short')})`)}</strong></td></tr>
@@ -5246,13 +5460,15 @@ function openStandalonePickupBoardWindow(storeId) {
 function switchPickupBoardStore(newStoreId) {
   if (!newStoreId) return;
   state.pickupBoardStoreId = newStoreId;
-  state.merchantStoreId = newStoreId;
-  syncUrlStateWithHistory(true);
+  // 僅切換叫號看板檢視店鋪，絕不覆寫 state.merchantStoreId 避免讓非開發者的後台 Session 失效！
   renderCustomerPickupBoardContent(false);
 }
 
 function closeCustomerPickupBoardModal() {
   document.getElementById('customerPickupBoardModal')?.classList.remove('open');
+  if (typeof releaseMerchantWakeLock === 'function' && state.routeMode !== 'board') {
+    releaseMerchantWakeLock();
+  }
   if (state.routeMode === 'board') {
     state.routeMode = state.isMerchantUnlocked ? 'store' : 'order';
     applyRouteView();
@@ -5673,7 +5889,8 @@ async function openKdsCameraScannerModal() {
     return;
   }
   ensureSharedModalsMounted();
-  ensureJsQrLoaded();
+  const isLpOtkMode = state._qrScannerTargetMode === 'POS_LINEPAY_OTK';
+  const jsQrPromise = ensureJsQrLoaded();
   const modal = document.getElementById('kdsQrScannerModal');
   const body = document.getElementById('kdsQrScannerBody');
   if (!modal || !body) return;
@@ -5688,11 +5905,11 @@ async function openKdsCameraScannerModal() {
       <div class="qr-scanner-laser"></div>
     </div>
     <p id="kdsScannerStatusText" style="font-size:0.82rem; font-weight:800; color:var(--text-secondary); text-align:center; margin-bottom:12px;">
- 正在啟動相機鏡頭，請將顧客手機或小票上的取餐單 QR Code 對準綠框中央...
+ ${isLpOtkMode ? '正在啟動相機鏡頭，請對準顧客 LINE Pay 18 碼條碼或 QR Code...' : '正在啟動相機鏡頭，請將顧客手機或小票上的取餐單 QR Code 對準綠框中央...'}
     </p>
     <div style="display:flex; gap:8px;">
-      <input type="text" id="kdsModalManualVerifyInput" class="select-input" style="flex:1; font-family:monospace; font-weight:900; text-transform:uppercase;" placeholder="或直接在此輸入 6 碼核銷碼 / 取餐號" onkeydown="if(event.key==='Enter'){ const v=this.value; closeKdsCameraScannerModal(); quickVerifyAndCompleteByCode(v); }">
-      <button type="button" class="btn-tip-action" onclick="const v=document.getElementById('kdsModalManualVerifyInput')?.value; closeKdsCameraScannerModal(); quickVerifyAndCompleteByCode(v);">確認核銷</button>
+      <input type="text" id="kdsModalManualVerifyInput" class="select-input" style="flex:1; font-family:monospace; font-weight:900; text-transform:uppercase;" placeholder="${isLpOtkMode ? '或手動輸入 18 碼 LINE Pay 付款碼' : '或直接在此輸入 6 碼核銷碼 / 取餐號'}" onkeydown="if(event.key==='Enter'){ handleKdsScannerManualSubmit(this.value); }">
+      <button type="button" class="btn-tip-action" onclick="handleKdsScannerManualSubmit(document.getElementById('kdsModalManualVerifyInput')?.value)">${isLpOtkMode ? '確認帶入' : '確認核銷'}</button>
     </div>
   `;
 
@@ -5708,10 +5925,18 @@ async function openKdsCameraScannerModal() {
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false
-    });
+    const [stream] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      }),
+      jsQrPromise.catch(() => false)
+    ]);
+    // 若等待相機權限期間使用者已關閉彈窗，立刻停止軌道避免相機背景洩漏
+    if (!modal.classList.contains('open')) {
+      try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+      return;
+    }
     state.scannerStream = stream;
     if (videoEl) {
       videoEl.srcObject = stream;
@@ -5722,9 +5947,10 @@ async function openKdsCameraScannerModal() {
     let nativeDetector = null;
     if ('BarcodeDetector' in window) {
       try {
-        nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const wantedFormats = isLpOtkMode ? ['qr_code', 'code_128', 'code_39', 'ean_13'] : ['qr_code'];
+        nativeDetector = new window.BarcodeDetector({ formats: wantedFormats });
       } catch (e) {
-        nativeDetector = null;
+        try { nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e2) { nativeDetector = null; }
       }
     }
 
@@ -5734,7 +5960,7 @@ async function openKdsCameraScannerModal() {
     if (nativeDetector || ctx2d) {
       if (statusEl) {
         statusEl.innerText = nativeDetector
-          ? '原生光學掃描引擎運作中：請將顧客 QR Code 對準取景框...'
+          ? '原生光學掃描引擎運作中：請將顧客條碼 / QR Code 對準取景框...'
           : '跨平台光學掃描引擎 (iOS/iPad 相容) 運作中：請將顧客 QR Code 對準取景框...';
       }
 
@@ -5746,10 +5972,10 @@ async function openKdsCameraScannerModal() {
               const barcodes = await nativeDetector.detect(videoEl);
               if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
                 const rawVal = barcodes[0].rawValue;
+                const wasLpMode = state._qrScannerTargetMode === 'POS_LINEPAY_OTK';
                 playPickupChime();
                 closeKdsCameraScannerModal();
-                if (state._qrScannerTargetMode === 'POS_LINEPAY_OTK') {
-                  state._qrScannerTargetMode = '';
+                if (wasLpMode) {
                   state.posLinePayOneTimeKey = String(rawVal || '').replace(/\D/g, '').slice(0, 18);
                   renderPosTwoStepCheckoutModal();
                   showToast(`${t('已掃入 LINE Pay 付款碼', 'LINE Pay barcode scanned')}`);
@@ -5768,10 +5994,10 @@ async function openKdsCameraScannerModal() {
                 inversionAttempts: 'dontInvert'
               });
               if (codeObj && codeObj.data) {
+                const wasLpMode = state._qrScannerTargetMode === 'POS_LINEPAY_OTK';
                 playPickupChime();
                 closeKdsCameraScannerModal();
-                if (state._qrScannerTargetMode === 'POS_LINEPAY_OTK') {
-                  state._qrScannerTargetMode = '';
+                if (wasLpMode) {
                   state.posLinePayOneTimeKey = String(codeObj.data || '').replace(/\D/g, '').slice(0, 18);
                   renderPosTwoStepCheckoutModal();
                   showToast(`${t('已掃入 LINE Pay 付款碼', 'LINE Pay barcode scanned')}`);
@@ -5788,13 +6014,25 @@ async function openKdsCameraScannerModal() {
       state.scannerRafId = requestAnimationFrame(scanTick);
     } else {
       if (statusEl) {
-        statusEl.innerText = '鏡頭已開啟，請搭配外接掃碼槍或於下方輸入 6 碼核銷碼。';
+        statusEl.innerText = '鏡頭已開啟，請搭配外接掃碼槍或於下方輸入核銷碼。';
       }
     }
   } catch (err) {
     if (statusEl) {
-      statusEl.innerText = '無法取得相機權限，請允許瀏覽器使用相機或直接於下方輸入 6 碼核銷碼。';
+      statusEl.innerText = '無法取得相機權限，請允許瀏覽器使用相機或直接於下方輸入核銷碼。';
     }
+  }
+}
+
+function handleKdsScannerManualSubmit(rawVal) {
+  const wasLpMode = state._qrScannerTargetMode === 'POS_LINEPAY_OTK';
+  closeKdsCameraScannerModal();
+  if (wasLpMode) {
+    state.posLinePayOneTimeKey = String(rawVal || '').replace(/\D/g, '').slice(0, 18);
+    renderPosTwoStepCheckoutModal();
+    showToast(`${t('已帶入 LINE Pay 付款碼', 'LINE Pay barcode entered')}`);
+  } else {
+    quickVerifyAndCompleteByCode(rawVal);
   }
 }
 
@@ -5813,6 +6051,7 @@ function stopKdsCameraStream() {
 
 function closeKdsCameraScannerModal() {
   stopKdsCameraStream();
+  state._qrScannerTargetMode = '';
   document.getElementById('kdsQrScannerModal')?.classList.remove('open');
 }
 
@@ -5998,7 +6237,10 @@ async function recallMerchantOrderStatus(orderId, targetStatus) {
   if (!ok) {
     return;
   }
-  const prevSnapshot = { status: order.status };
+  const prevSnapshot = {
+    status: order.status,
+    statusTimeline: Array.isArray(order.statusTimeline) ? [...order.statusTimeline] : []
+  };
   order.status = targetStatus;
   if (!Array.isArray(order.statusTimeline)) order.statusTimeline = [];
   order.statusTimeline.push({
@@ -6140,7 +6382,11 @@ function renderKdsModifyOrderModal() {
   const newSubtotal = draft.reduce((s, it) => s + (it.isGift ? 0 : (Number(it.price) || 0) * (Number(it.qty) || 1)), 0);
   const discount = Math.min(newSubtotal, Number(order.discount) || 0);
   const manualDiscount = Math.min(Math.max(0, newSubtotal - discount), Number(order.manualDiscount) || 0);
-  const newTotal = Math.max(0, newSubtotal + (Number(order.cutleryFee) || 0) - discount - manualDiscount);
+  const afterDisc = Math.max(0, newSubtotal - discount - manualDiscount);
+  const svcRate = Math.max(0, Math.min(20, Number(order.serviceFeeRate) || 0));
+  const preservedServiceFee = svcRate > 0 ? Math.round(afterDisc * (svcRate / 100)) : Math.max(0, Number(order.serviceFee) || 0);
+  const preservedTakeoutFee = Math.max(0, Number(order.takeoutFee) || 0);
+  const newTotal = Math.max(0, afterDisc + (Number(order.cutleryFee) || 0) + preservedTakeoutFee + preservedServiceFee);
   const diffAmt = newTotal - (Number(order.finalTotal) || 0);
   const wasPaid = isOrderConsiderPaid(order);
   const availMenus = store
@@ -6214,18 +6460,26 @@ async function commitKdsModifyOrder() {
   const extraChargeMethod = document.getElementById('kdsModifyExtraChargeMethod')?.value || '現場現金';
   const prevSnapshot = {
     structuredItems: JSON.parse(JSON.stringify(order.structuredItems || [])),
+    itemsJson: order.itemsJson || '',
     subtotal: order.subtotal,
     discount: order.discount,
     manualDiscount: order.manualDiscount,
+    serviceFee: order.serviceFee || 0,
     finalTotal: order.finalTotal,
+    partialRefundTotal: order.partialRefundTotal || 0,
     extraChargeTotal: order.extraChargeTotal || 0,
-    extraChargeMethod: order.extraChargeMethod || ''
+    extraChargeMethod: order.extraChargeMethod || '',
+    extraChargeAtDate: order.extraChargeAtDate || ''
   };
 
   const newSubtotal = draft.reduce((s, it) => s + (it.isGift ? 0 : (Number(it.price) || 0) * (Number(it.qty) || 1)), 0);
   const newDiscount = Math.min(newSubtotal, Number(order.discount) || 0);
   const newManualDisc = Math.min(Math.max(0, newSubtotal - newDiscount), Number(order.manualDiscount) || 0);
-  const newTotal = Math.max(0, newSubtotal + (Number(order.cutleryFee) || 0) - newDiscount - newManualDisc);
+  const newAfterDisc = Math.max(0, newSubtotal - newDiscount - newManualDisc);
+  const svcRate = Math.max(0, Math.min(20, Number(order.serviceFeeRate) || 0));
+  const newServiceFee = svcRate > 0 ? Math.round(newAfterDisc * (svcRate / 100)) : Math.max(0, Number(order.serviceFee) || 0);
+  const preservedTakeoutFee = Math.max(0, Number(order.takeoutFee) || 0);
+  const newTotal = Math.max(0, newAfterDisc + (Number(order.cutleryFee) || 0) + preservedTakeoutFee + newServiceFee);
   const diffAmt = newTotal - (Number(prevSnapshot.finalTotal) || 0);
   const wasPaid = isOrderConsiderPaid(order);
 
@@ -6255,6 +6509,7 @@ async function commitKdsModifyOrder() {
   order.subtotal = newSubtotal;
   order.discount = newDiscount;
   order.manualDiscount = newManualDisc;
+  order.serviceFee = newServiceFee;
   order.finalTotal = newTotal;
   if (wasPaid && diffAmt > 0) {
     order.extraChargeTotal = (Number(order.extraChargeTotal) || 0) + diffAmt;
@@ -6472,7 +6727,7 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
       <div style="font-size:2rem; color:#94A3B8; margin-bottom:8px;">${typeof mfIcon === 'function' ? mfIcon('clipboard', 'mf-icon-xl') : ''}</div>
       <div style="font-size:1rem; font-weight:800;">
         ${isCloudSearchLoading
-          ? t(`正在從雲端資料庫搜尋「${trimmedQ}」...`, `Searching cloud database for "${trimmedQ}"...`)
+          ? t(`正在從雲端資料庫搜尋「${escapeHtml(trimmedQ)}」...`, `Searching cloud database for "${escapeHtml(trimmedQ)}"...`)
           : t(`正在從雲端載入完整訂單列表（${kdsMode === 'ALL_HISTORY' ? '全部歷史' : (kdsMode === 'RANGE' ? `${kdsStart} ~ ${kdsEnd}` : state.kdsSelectedDate)}）...`, `Loading full orders from D1...`)}
       </div>
     </div>
@@ -6480,7 +6735,7 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
     <div style="grid-column:1 / -1; text-align:center; padding:60px 20px; background:#FFFFFF; border-radius:16px; border:1px dashed var(--border); color:var(--text-muted);">
       <div style="font-size:2rem; color:#94A3B8; margin-bottom:8px;">${typeof mfIcon === 'function' ? mfIcon('clipboard', 'mf-icon-xl') : ''}</div>
       <div style="font-size:1rem; font-weight:800;">${t('此日期 / 分站 / 篩選條件下目前沒有訂單', 'No orders matching this date / station / filter', 'この条件に一致する注文はありません', '해당 조건에 맞는 주문이 없습니다')}</div>
-      ${q ? `<div style="margin-top:10px;"><button type="button" class="btn-tip-action" style="padding:6px 14px; font-size:0.8rem; background:#4F46E5;" onclick="runKdsCloudOrderSearch()">${t(`在雲端全部歷史訂單中搜尋「${trimmedQ}」`, `Search all cloud history for "${trimmedQ}"`)}</button></div>` : ''}
+      ${q ? `<div style="margin-top:10px;"><button type="button" class="btn-tip-action" style="padding:6px 14px; font-size:0.8rem; background:#4F46E5;" onclick="runKdsCloudOrderSearch()">${t(`在雲端全部歷史訂單中搜尋「${escapeHtml(trimmedQ)}」`, `Search all cloud history for "${escapeHtml(trimmedQ)}"`)}</button></div>` : ''}
     </div>
   ` : filtered.map(o => {
     const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
@@ -6716,8 +6971,8 @@ function renderMerchantOrdersOnly(storeObj, onlyUpdateGrid = false) {
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#EEF2FF; border:1px solid #C7D2FE; color:#312E81; padding:7px 12px; border-radius:10px; font-size:0.78rem; font-weight:800;">
         <span>
           ${isCloudSearchLoading
-            ? `${t(`正在向雲端搜尋「${trimmedQ}」...`, `Searching cloud for "${trimmedQ}"...`)}`
-            : `${t(`雲端全歷史搜尋「${trimmedQ}」完成，共找到 ${dateScopedOrders.length} 筆符合訂單（不受近 80 筆與日期限制）`, `Cloud search "${trimmedQ}": ${dateScopedOrders.length} orders found`)}`}
+            ? `${t(`正在向雲端搜尋「${escapeHtml(trimmedQ)}」...`, `Searching cloud for "${escapeHtml(trimmedQ)}"...`)}`
+            : `${t(`雲端全歷史搜尋「${escapeHtml(trimmedQ)}」完成，共找到 ${dateScopedOrders.length} 筆符合訂單（不受近 80 筆與日期限制）`, `Cloud search "${escapeHtml(trimmedQ)}": ${dateScopedOrders.length} orders found`)}`}
           ${kdsSearch && kdsSearch.error ? ` · ${escapeHtml(kdsSearch.error)}` : ''}
         </span>
         <button type="button" class="pos-cat-pill active" style="padding:3px 10px; font-size:0.72rem;" onclick="clearKdsCloudSearch()">${t('清除雲端搜尋', 'Clear Search')}</button>
@@ -7209,6 +7464,18 @@ function openReceiptPrintModal(orderId, forcedMode) {
               <span>+NT$ ${o.cutleryFee}</span>
             </div>
           ` : ''}
+          ${Number(o.takeoutFee) > 0 ? `
+            <div style="display:flex; justify-content:space-between;">
+              <span>${t('外帶包裝盒費', 'Takeout Fee', '容器代', '포장 용기비')}</span>
+              <span>+NT$ ${Number(o.takeoutFee)}</span>
+            </div>
+          ` : ''}
+          ${Number(o.serviceFee) > 0 ? `
+            <div style="display:flex; justify-content:space-between;">
+              <span>${t('服務費', 'Service Fee', 'サービス料', '서비스 요금')}</span>
+              <span>+NT$ ${Number(o.serviceFee)}</span>
+            </div>
+          ` : ''}
           ${o.discount > 0 ? `
             <div style="display:flex; justify-content:space-between;">
               <span>${t('離峰分流折抵', 'Promo Discount', '割引', '할인')}</span>
@@ -7276,6 +7543,7 @@ function openOrderPayModal(orderId, autoCompleteAfterPay = false) {
   state.payingOrderId = orderId;
   state.payingOrderMethod = '現場現金';
   state.payingOrderCashInput = '';
+  state.payingOrderSplitCashInput = '';
   state.completeAfterPay = Boolean(autoCompleteAfterPay);
   renderOrderPayModalContent();
   document.getElementById('orderPayModal')?.classList.add('open');
@@ -7286,6 +7554,7 @@ function closeOrderPayModal() {
   document.getElementById('orderPayModal')?.classList.remove('open');
   state.payingOrderId = null;
   state.payingOrderCashInput = '';
+  state.payingOrderSplitCashInput = '';
   state.completeAfterPay = false;
 }
 
@@ -7325,7 +7594,7 @@ function renderOrderPayModalContent() {
   box.innerHTML = `
     ${state.completeAfterPay ? `
       <div style="background:#FEF2F2; border:1.5px solid #EF4444; color:#991B1B; padding:10px 12px; border-radius:10px; font-size:0.8rem; font-weight:900; margin-bottom:10px;">
- ${t(`結單防呆攔截：此訂單為「${o.paymentStatus || '取餐付現'}」，嚴禁未收款直接結單！請先完成收款找零。`, `Unpaid Guard: This order is "${trTerm(o.paymentStatus || '取餐付現')}". Collect payment before completing.`, `未収ガード：この注文は未決済です。お会計を完了してから引き渡してください。`, `미결제 방지: 이 주문은 미결제 상태입니다. 먼저 결제를 완료하세요.`)}
+ ${t(`結單防呆攔截：此訂單為「${escapeHtml(o.paymentStatus || '取餐付現')}」，嚴禁未收款直接結單！請先完成收款找零。`, `Unpaid Guard: This order is "${escapeHtml(trTerm(o.paymentStatus || '取餐付現'))}". Collect payment before completing.`, `未収ガード：この注文は未決済です。お会計を完了してから引き渡してください。`, `미결제 방지: 이 주문은 미결제 상태입니다. 먼저 결제를 완료하세요.`)}
       </div>
     ` : ''}
 
@@ -7358,11 +7627,11 @@ function renderOrderPayModalContent() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label class="field-label">${t('實收現金 ($)', 'Cash ($)', '現金 ($)', '현금 ($)')}</label>
-            <input type="number" class="select-input" min="1" max="${Math.max(1, total - 1)}" placeholder="${Math.floor(total / 2)}" value="${escapeHtml(state.payingOrderSplitCashInput)}" oninput="state.payingOrderSplitCashInput=this.value; renderOrderPayModalContent();">
+            <input type="number" id="orderPaySplitCashInput" class="select-input" min="1" max="${Math.max(1, total - 1)}" placeholder="${Math.floor(total / 2)}" value="${escapeHtml(state.payingOrderSplitCashInput)}" oninput="state.payingOrderSplitCashInput=this.value; updateOrderPaySplitLiveState(${total});">
           </div>
           <div>
             <label class="field-label">LINE Pay ($)</label>
-            <input type="text" class="select-input" disabled value="NT$ ${splitLineNum}" style="font-weight:900; color:#059669; background:#ECFDF5;">
+            <input type="text" id="orderPaySplitLineDisplay" class="select-input" disabled value="NT$ ${splitLineNum}" style="font-weight:900; color:#059669; background:#ECFDF5;">
           </div>
         </div>
       </div>
@@ -7405,10 +7674,21 @@ function renderOrderPayModalContent() {
       </div>
     ` : ''}
 
-    <button type="button" class="btn-primary-full" onclick="confirmOrderPayment()" ${isShort || isSplitInvalid ? 'disabled' : ''}>
+    <button type="button" id="orderPayConfirmBtn" class="btn-primary-full" onclick="confirmOrderPayment()" ${isShort || isSplitInvalid ? 'disabled' : ''}>
  ${state.completeAfterPay ? t('確認收訖並立即完成結單', 'Confirm Paid & Complete Order', '受領確定して完了', '결제 확인 및 완료') : `${t('確認收訖', 'Confirm Paid', '受領確定', '결제 확인')} NT$ ${total}`} ${state.payingOrderMethod === '現場現金' && change > 0 ? `(${t('找零', 'Change', 'お釣り', '거스름돈')} NT$ ${change})` : ''}
     </button>
   `;
+}
+
+function updateOrderPaySplitLiveState(totalAmt) {
+  const total = Math.max(0, Number(totalAmt) || 0);
+  const splitCashNum = Math.min(total, Math.max(0, parseInt(state.payingOrderSplitCashInput || '0', 10) || 0));
+  const splitLineNum = Math.max(0, total - splitCashNum);
+  const isSplitInvalid = state.payingOrderMethod === '複合付款' && (splitCashNum <= 0 || splitLineNum <= 0);
+  const lineEl = document.getElementById('orderPaySplitLineDisplay');
+  if (lineEl) lineEl.value = `NT$ ${splitLineNum}`;
+  const btn = document.getElementById('orderPayConfirmBtn');
+  if (btn) btn.disabled = Boolean(isSplitInvalid);
 }
 
 async function confirmOrderPayment() {
@@ -7418,6 +7698,23 @@ async function confirmOrderPayment() {
   }
   const o = findMerchantOrderById(state.payingOrderId);
   if (!o) return;
+
+  const totalCheck = Number(o.finalTotal) || 0;
+  if (state.payingOrderMethod === '現場現金' && state.payingOrderCashInput !== '') {
+    const enteredCash = parseFloat(state.payingOrderCashInput);
+    if (isNaN(enteredCash) || enteredCash < totalCheck) {
+      showToast(t(`實收現金不足（尚差 NT$${Math.max(1, totalCheck - (enteredCash || 0))}）`, `Cash tendered is insufficient`));
+      return;
+    }
+  }
+  if (state.payingOrderMethod === '複合付款') {
+    const sc = Math.min(totalCheck, Math.max(0, parseInt(state.payingOrderSplitCashInput || '0', 10) || 0));
+    const sl = Math.max(0, totalCheck - sc);
+    if (sc <= 0 || sl <= 0) {
+      showToast(t(`複合付款現金金額須介於 $1 ~ $${Math.max(1, totalCheck - 1)} 之間`, `Split cash amount must be between $1 and $${Math.max(1, totalCheck - 1)}`));
+      return;
+    }
+  }
 
   await withActiveButtonBusy(async () => {
     const shouldComplete = state.completeAfterPay;
@@ -7440,6 +7737,7 @@ async function confirmOrderPayment() {
       linePayVerifiedMode: o.linePayVerifiedMode,
       cashReceived: o.cashReceived,
       changeGiven: o.changeGiven,
+      paidAtDate: o.paidAtDate,
       status: o.status
     };
 
@@ -7449,6 +7747,7 @@ async function confirmOrderPayment() {
     o.linePayVerifiedMode = isLinePayStandee ? 'COUNTER_STANDEE' : (isSplit ? 'SPLIT_COUNTER' : '');
     o.cashReceived = cashNum;
     o.changeGiven = change;
+    o.paidAtDate = getTodayDateStr();
     o.status = shouldComplete ? '已完成' : evaluateOrderLifecycleStatus(o);
 
     state.payingOrderSplitCashInput = '';
@@ -7545,8 +7844,27 @@ function closeChangeOrderPayMethodModal() {
 }
 
 async function commitChangeOrderPaymentMethod(orderId, newMethod) {
+  if (!isMerchantSessionValidNow()) {
+    checkMerchantSecurityGate();
+    return;
+  }
   const o = findMerchantOrderById(orderId);
   if (!o) return;
+  if (String(o.status || '').includes('已取消') || String(o.status || '') === '已退單') {
+    showToast('已取消或已退單的訂單不可變更付款方式！');
+    return;
+  }
+  const ordBizDate = normalizeDateStr(o.paidAtDate || o.pickupDate || getTodayDateStr());
+  if (isPosShiftCurrentlyLocked(o.storeId, ordBizDate)) {
+    showToast(`營業日 ${ordBizDate} 已完成關班日結鎖定，請先解鎖日結單後再變更付款方式！`);
+    return;
+  }
+  let mgrOverridePin = '';
+  if (!isCurrentMerchantManager()) {
+    const mgrAuth = await requestManagerPinOverride(`變更訂單 #${o.pickupNumber} 付款方式`, o.storeId);
+    if (!mgrAuth) return;
+    mgrOverridePin = mgrAuth.managerOverridePin;
+  }
   await withActiveButtonBusy(async () => {
     const prev = {
       paymentMethod: o.paymentMethod,
@@ -7562,36 +7880,24 @@ async function commitChangeOrderPaymentMethod(orderId, newMethod) {
     o.cashReceived = isLp ? 0 : (Number(o.finalTotal) || 0);
     o.changeGiven = 0;
     closeChangeOrderPayMethodModal();
-    saveCachedOrders(state.orders);
-    renderMerchantView();
+    if (typeof syncMutatedOrderAcrossCaches === 'function') syncMutatedOrderAcrossCaches(o);
 
-    try {
-      const res = await fetch(GAS_URL, {
-        method: 'POST',
-        mode: 'cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: 'changeOrderPaymentMethod',
-          ...getMerchantAuthPayload(),
-          storeId: o.storeId,
-          orderId: o.orderId,
-          paymentMethod: newMethod,
-          newPaymentMethod: newMethod,
-          linePayVerifiedMode: o.linePayVerifiedMode
-        })
-      });
-      const data = await res.json();
-      if (!data || !data.success) {
-        Object.assign(o, prev);
-        saveCachedOrders(state.orders);
-        renderMerchantView();
-        showToast(`變更付款方式失敗已還原：${(data && data.message) || '請重試'}`);
-        return;
-      }
+    const ok = await executeMerchantOrderMutation(
+      o,
+      prev,
+      {
+        action: 'changeOrderPaymentMethod',
+        managerOverridePin: mgrOverridePin,
+        storeId: o.storeId,
+        orderId: o.orderId,
+        paymentMethod: newMethod,
+        newPaymentMethod: newMethod,
+        linePayVerifiedMode: o.linePayVerifiedMode
+      },
+      `訂單 #${o.pickupNumber} 已變更為「${newMethod}」，日結單帳目已同步更新！`
+    );
+    if (ok) {
       recordMerchantAuditLog('變更訂單付款方式', `#${o.pickupNumber}: ${prev.paymentMethod} ➔ ${newMethod}`);
-      showToast(`訂單 #${o.pickupNumber} 已變更為「${newMethod}」，日結單帳目已同步更新！`);
-    } catch (e) {
-      showToast(`網路異常：已先於本機將 #${o.pickupNumber} 改為「${newMethod}」`);
     }
   }, t('更新帳務中...', 'Updating...'));
 }
@@ -7831,6 +8137,8 @@ function calcBucketRealisticWaitMinutes(bucketOrders, maxCapPer15Min, storeBaseP
 
 async function fetchStoreAnalyticsFromCloud(storeId, startDate, endDate) {
   if (!storeId || !isMerchantSessionValidNow()) return;
+  const reqSeq = (state.analyticsCloudReqSeq || 0) + 1;
+  state.analyticsCloudReqSeq = reqSeq;
   try {
     const res = await fetch(GAS_URL, {
       method: 'POST',
@@ -7846,6 +8154,7 @@ async function fetchStoreAnalyticsFromCloud(storeId, startDate, endDate) {
       })
     });
     const data = await res.json();
+    if (state.analyticsCloudReqSeq !== reqSeq) return;
     if (data && data.success && data.authoritative) {
       state.analyticsCloudData = data;
       const store = state.stores.find(s => s.id === state.merchantStoreId);
@@ -7971,13 +8280,19 @@ function exportStoreAnalyticsCsv() {
     ? state.analyticsCloudData
     : null;
 
+  const sanitizeCsvCell = (cell) => {
+    let s = String(cell ?? '');
+    if (/^[\s]*[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+
   if (cloudA && cloudA.exportOrders.length > 0) {
     const headers = ['訂單編號', '取餐號', '日期', '時間', '狀態', '用餐方式', '付款方式', '付款狀態', 'LINE Pay 核實模式', '商品毛額', '折讓', '服務費', '實收淨額', '經手人員', '餐點明細'];
     const rows = cloudA.exportOrders.map(o => [
       o.id, `#${o.dailyNo}`, o.dateStr, o.timeStr, o.status, o.dineType, o.paymentMethod,
       o.paymentStatus, o.linePayVerifiedMode || '', o.subtotal, o.discount, o.serviceFee || 0,
       o.finalTotal, o.cashierName || '', o.itemsText || ''
-    ].map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','));
+    ].map(sanitizeCsvCell).join(','));
     const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -8003,18 +8318,18 @@ function exportStoreAnalyticsCsv() {
     return;
   }
 
-  const headers = ['訂單編號', '取餐流水號', '防偽核銷碼', '店鋪名稱', '取餐日期', '取餐時間', '用餐方式', '來源類型', '餐點明細', '商品毛額', '餐具費', '離峰折抵', '櫃檯折讓', '實收淨額', '退款金額', '付款方式', '實收現金', '找零金額', '付款狀態', '交易授權碼', '買方統編', '訂單狀態', '聯絡電話', '顧客備註', '建立時間'];
+  const headers = ['訂單編號', '取餐流水號', '防偽核銷碼', '店鋪名稱', '取餐日期', '取餐時間', '用餐方式', '來源類型', '餐點明細', '商品毛額', '餐具費', '外帶費', '服務費', '離峰折抵', '櫃檯折讓', '實收淨額', '退款金額', '付款方式', '實收現金', '找零金額', '付款狀態', '交易授權碼', '買方統編', '訂單狀態', '聯絡電話', '顧客備註', '建立時間'];
   const rows = orders.map(o => {
     const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
     const itemText = items.map(i => `${i.baseName || i.name}x${i.qty || 1}`).join('; ');
     return [
       o.orderId, `#${o.pickupNumber}`, formatVerificationCodeDisplay(o), o.storeName,
       normalizeDateStr(o.pickupDate), normalizeTimeStr(o.pickupTime), o.dineType || '外帶自取',
-      o.studentId || '', itemText, o.subtotal || o.finalTotal, o.cutleryFee || 0, o.discount || 0,
+      o.studentId || '', itemText, o.subtotal || o.finalTotal, o.cutleryFee || 0, o.takeoutFee || 0, o.serviceFee || 0, o.discount || 0,
       o.manualDiscount || 0, o.finalTotal, o.refundAmount || 0, o.paymentMethod || '',
       o.cashReceived || 0, o.changeGiven || 0, o.paymentStatus || '', o.transactionId || '',
       o.taxId || '', o.status || '', o.customerPhone || '', o.customerNote || '', o.createdAt || ''
-    ].map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',');
+    ].map(sanitizeCsvCell).join(',');
   });
 
   const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
@@ -8216,11 +8531,8 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   };
 
   if (period === 'DAY' && startDate === endDate) {
-    periodOrders = allValidStoreOrders.filter(o => {
-      const accD = getOrderAccountingDate(o);
-      const pD = normalizeDateStr(o.pickupDate);
-      return accD === startDate || pD === startDate;
-    });
+    // 嚴格依會計歸屬日（已付款看 paidAtDate，未付款看 pickupDate）歸屬，杜絕跨日預購單重複計算兩天營收！
+    periodOrders = allValidStoreOrders.filter(o => getOrderAccountingDate(o) === startDate);
     buckets = [
       { key: '10', label: t('10-11時', '10-11h', '10-11時', '10-11시'), match: o => parseOrderHour(o) <= 10 },
       { key: '11', label: t('11-12時', '11-12h', '11-12時', '11-12시'), match: o => parseOrderHour(o) === 11 },
@@ -8234,14 +8546,14 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
     periodTitle = t(`過去 7 日每日真實營收趨勢 (${startDate.slice(5)} ~ ${endDate.slice(5)})`, `7-Day Revenue Trend (${startDate.slice(5)}–${endDate.slice(5)})`, `過去7日間の売上推移 (${startDate.slice(5)}〜${endDate.slice(5)})`, `최근 7일 매출 추이 (${startDate.slice(5)}~${endDate.slice(5)})`);
     const dayOffsets = [-6, -5, -4, -3, -2, -1, 0];
     const allowedDates = new Set(dayOffsets.map(off => getDateOffsetFromStr(endDate, off)));
-    periodOrders = allValidStoreOrders.filter(o => allowedDates.has(getOrderAccountingDate(o)) || allowedDates.has(normalizeDateStr(o.pickupDate)));
+    periodOrders = allValidStoreOrders.filter(o => allowedDates.has(getOrderAccountingDate(o)));
     buckets = dayOffsets.map(off => {
       const dStr = getDateOffsetFromStr(endDate, off);
       const shortLabel = dStr === todayStr ? `${t('今日', 'Today', '本日', '오늘')}(${dStr.slice(5)})` : dStr.slice(5);
       return {
         key: dStr,
         label: shortLabel,
-        match: o => getOrderAccountingDate(o) === dStr || (normalizeDateStr(o.pickupDate) === dStr && !allowedDates.has(getOrderAccountingDate(o)))
+        match: o => getOrderAccountingDate(o) === dStr
       };
     });
   } else {
@@ -8252,8 +8564,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
       ? allValidStoreOrders
       : allValidStoreOrders.filter(o => {
           const accD = getOrderAccountingDate(o);
-          const pD = normalizeDateStr(o.pickupDate);
-          return (accD >= startDate && accD <= endDate) || (pD >= startDate && pD <= endDate);
+          return accD >= startDate && accD <= endDate;
         });
     const uniqueDates = [...new Set(periodOrders.map(o => getOrderAccountingDate(o)))].sort();
     buckets = (uniqueDates.length > 0 ? uniqueDates : [startDate]).map(dStr => ({
@@ -8330,7 +8641,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
 
   const itemStatsMap = {};
   let totalItemRevenue = 0;
-  periodOrders.forEach(o => {
+  paidPeriodOrders.forEach(o => {
     const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
     items.forEach(it => {
       if (it.isGift || Number(it.price) === 0) return;
@@ -8445,7 +8756,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   const localAddOnMap = {};
   let localCatTotalRev = 0;
 
-  periodOrders.forEach(o => {
+  paidPeriodOrders.forEach(o => {
     const items = Array.isArray(o.structuredItems) ? o.structuredItems : [];
     items.forEach(it => {
       if (!it) return;
@@ -8522,11 +8833,22 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
       const targetBucket = bucketStats.find(b => b.key === activeFilter.key);
       if (targetBucket) drilldownOrders = targetBucket.orders;
     } else if (activeFilter.type === 'ITEM') {
-      drilldownOrders = periodOrders.filter(o =>
-        Array.isArray(o.structuredItems) && o.structuredItems.some(it => (it.baseName || it.name) === activeFilter.key)
-      );
+      if (activeFilter.key === '__OTHERS__') {
+        const top4Keys = new Set(pieItems.filter(p => p.rawKey && p.rawKey !== '__OTHERS__').map(p => p.rawKey));
+        drilldownOrders = paidPeriodOrders.filter(o =>
+          Array.isArray(o.structuredItems) && o.structuredItems.some(it => {
+            if (it.isGift || Number(it.price) === 0) return false;
+            const bn = it.baseName || String(it.name || '').split(' [')[0].trim();
+            return bn && !top4Keys.has(bn);
+          })
+        );
+      } else {
+        drilldownOrders = paidPeriodOrders.filter(o =>
+          Array.isArray(o.structuredItems) && o.structuredItems.some(it => (it.baseName || String(it.name || '').split(' [')[0].trim()) === activeFilter.key)
+        );
+      }
     } else if (activeFilter.type === 'CATEGORY') {
-      drilldownOrders = periodOrders.filter(o =>
+      drilldownOrders = paidPeriodOrders.filter(o =>
         Array.isArray(o.structuredItems) && o.structuredItems.some(it => resolveItemCategory(it) === activeFilter.key)
       );
     }
@@ -9076,9 +9398,11 @@ function renderMerchantSettingsPanel(store) {
           <button type="button" class="pos-cat-pill ${sub === 'line' ? 'active' : ''}" onclick="switchSettingsSubTab('line')">${t('人員與系統', 'Staff & System', 'スタッフ・システム', '직원 및 시스템')}</button>
         </div>
 
-        <select class="select-input" style="width:auto; padding:6px 10px; font-weight:800;" onchange="switchMerchantStore(this.value)">
-          ${state.stores.map(s => `<option value="${escapeHtml(s.id)}" ${s.id === store.id ? 'selected' : ''}>${t('切換店鋪', 'Switch Store', '店舗切替', '매장 전환')}: ${escapeHtml(trTerm(s.name))}</option>`).join('')}
-        </select>
+        ${(typeof isCurrentMerchantDeveloper === 'function' && isCurrentMerchantDeveloper()) ? `
+          <select class="select-input" style="width:auto; padding:6px 10px; font-weight:800;" onchange="switchMerchantStore(this.value)">
+            ${state.stores.map(s => `<option value="${escapeHtml(s.id)}" ${s.id === store.id ? 'selected' : ''}>${t('切換店鋪', 'Switch Store', '店舗切替', '매장 전환')}: ${escapeHtml(trTerm(s.name))}</option>`).join('')}
+          </select>
+        ` : ''}
       </div>
 
       ${sub === 'menu' ? `
@@ -9155,11 +9479,12 @@ function renderMerchantSettingsPanel(store) {
           menus.forEach(m => {
             Object.values(m.options || {}).forEach(grp => {
               (grp && Array.isArray(grp.choices) ? grp.choices : []).forEach(c => {
-                const cName = String(Array.isArray(c) ? c[0] : c).trim();
+                const spec = typeof normalizeChoiceSpec === 'function' ? normalizeChoiceSpec(c) : { label: String(Array.isArray(c) ? c[0] : (c && typeof c === 'object' ? (c.label || c.name || '') : c)).trim(), soldOut: Boolean(Array.isArray(c) ? c[2] : (c && c.soldOut)) };
+                const cName = spec.label;
                 if (!cName) return;
                 if (!modMap[cName]) modMap[cName] = { total: 0, soldOut: 0 };
                 modMap[cName].total++;
-                if (Array.isArray(c) && Boolean(c[2])) modMap[cName].soldOut++;
+                if (spec.soldOut) modMap[cName].soldOut++;
               });
             });
           });
@@ -9667,8 +9992,8 @@ function renderMerchantSettingsPanel(store) {
               <label class="field-label">${t('平板專用機綁定', 'Tablet Store Binding', '端末の店舗固定', '태블릿 전용 매장 고정')}</label>
               <button type="button" class="btn-outline" style="width:100%; height:40px; font-weight:850; border-color:${state.boundMerchantStoreId === store.id ? 'var(--green)' : 'var(--border)'}; color:${state.boundMerchantStoreId === store.id ? 'var(--green)' : 'var(--text-primary)'};" onclick="toggleBindDeviceToCurrentStore()">
                 ${state.boundMerchantStoreId === store.id
-                  ? t(`已綁定「${store.name}」（點此解除）`, `Bound to ${trTerm(store.name)} (Unbind)`)
-                  : t(`綁定為「${store.name}」專用機`, `Bind to ${trTerm(store.name)}`)}
+                  ? t(`已綁定「${escapeHtml(store.name)}」（點此解除）`, `Bound to ${escapeHtml(trTerm(store.name))} (Unbind)`)
+                  : t(`綁定為「${escapeHtml(store.name)}」專用機`, `Bind to ${escapeHtml(trTerm(store.name))}`)}
               </button>
             </div>
           </div>
@@ -10246,7 +10571,7 @@ async function createNewMerchantStore() {
       }
       state.stores.push(newStoreObj);
       state.merchantStoreId = newStoreObj.id;
-      if (data.sessionToken) {
+      if (data.sessionToken && !(typeof isCurrentMerchantDeveloper === 'function' && isCurrentMerchantDeveloper())) {
         const expiresAt = Number(data.expiresAt) || (Date.now() + 8 * 3600 * 1000);
         state.merchantAuthToken = data.sessionToken;
         state.merchantSessionExpiresAt = expiresAt;
@@ -10291,6 +10616,8 @@ async function deleteCurrentMerchantStore() {
   }
 
   const deletedId = store.id;
+  const prevStoresBackup = [...state.stores];
+  const prevMerchantStoreId = state.merchantStoreId;
   state.stores = state.stores.filter(s => s.id !== deletedId);
   state.merchantStoreId = state.stores[0].id;
   state.lastLocalStoreConfigUpdateTs = Date.now();
@@ -10299,7 +10626,7 @@ async function deleteCurrentMerchantStore() {
   renderMerchantView();
 
   try {
-    await fetch(GAS_URL, {
+    const res = await fetch(GAS_URL, {
       method: 'POST',
       mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -10309,9 +10636,18 @@ async function deleteCurrentMerchantStore() {
         storeId: deletedId
       })
     });
+    const data = await res.json();
+    if (!data || !data.success) {
+      throw new Error((data && data.message) || '雲端刪除餐廳失敗');
+    }
     showToast(`已刪除餐廳「${store.name}」並同步雲端！`);
   } catch (e) {
-    showToast(`已從本機移除餐廳「${store.name}」`);
+    state.stores = prevStoresBackup;
+    state.merchantStoreId = prevMerchantStoreId;
+    enrichStoresAndAi();
+    saveLocalStores(state.stores);
+    renderMerchantView();
+    showToast(`刪除餐廳失敗已還原：${translateServerError(e.message || '請檢查權限或網路連線')}`);
   }
 }
 
@@ -10347,15 +10683,20 @@ async function saveNewMerchantPin() {
       });
       const data = await res.json();
       if (data && data.success && data.sessionToken) {
-        const expiresAt = Number(data.expiresAt) || (Date.now() + 8 * 3600 * 1000);
-        const scope = String(data.authorizedStoreId || state.merchantStoreId);
-        state.merchantAuthToken = data.sessionToken;
-        state.merchantSessionExpiresAt = expiresAt;
-        state.merchantAuthorizedStoreScope = scope;
+        const isDev = typeof isCurrentMerchantDeveloper === 'function' && isCurrentMerchantDeveloper();
+        if (!isDev) {
+          const expiresAt = Number(data.expiresAt) || (Date.now() + 8 * 3600 * 1000);
+          const scope = String(data.authorizedStoreId || state.merchantStoreId);
+          state.merchantAuthToken = data.sessionToken;
+          state.merchantSessionExpiresAt = expiresAt;
+          state.merchantAuthorizedStoreScope = scope;
+          try {
+            sessionStorage.setItem('mealflow_merchant_session_v13', data.sessionToken);
+            sessionStorage.setItem('mealflow_merchant_exp_v13', String(expiresAt));
+            sessionStorage.setItem('mealflow_merchant_scope_v13', scope);
+          } catch (e) {}
+        }
         try {
-          sessionStorage.setItem('mealflow_merchant_session_v13', data.sessionToken);
-          sessionStorage.setItem('mealflow_merchant_exp_v13', String(expiresAt));
-          sessionStorage.setItem('mealflow_merchant_scope_v13', scope);
           localStorage.removeItem(`mealflow_offline_pin_digest_${state.merchantStoreId}`);
         } catch (e) {}
         const oldInp = document.getElementById('cfgOldMerchantPinInput');
@@ -10527,9 +10868,10 @@ function formatOptionsToShorthand(optionsObj) {
   return Object.entries(optionsObj).map(([grpName, grp]) => {
     const arr = (grp && grp.choices) ? grp.choices : (Array.isArray(grp) ? grp : []);
     const cStr = arr.map(c => {
-      const n = Array.isArray(c) ? c[0] : c;
-      const p = Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : 0;
-      return p > 0 ? `${n}+${p}` : n;
+      const spec = typeof normalizeChoiceSpec === 'function'
+        ? normalizeChoiceSpec(c)
+        : { label: String(Array.isArray(c) ? c[0] : (c && typeof c === 'object' ? (c.label || c.name || '') : c)).trim(), extra: Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : Math.max(0, Number(c && (c.priceDelta ?? c.price)) || 0) };
+      return spec.extra > 0 ? `${spec.label}+${spec.extra}` : spec.label;
     }).join(', ');
     return `${grpName}: ${cStr}`;
   }).join(' ; ');
@@ -10561,7 +10903,14 @@ async function updateMenuItemPrice(idx, newPriceVal) {
   item.price = p;
   state.lastLocalStoreConfigUpdateTs = Date.now();
   saveLocalStores(state.stores);
-  await syncSingleMenuItemToCloud(store, item);
+  const synced = await syncSingleMenuItemToCloud(store, item);
+  if (synced === false) {
+    item.price = oldPrice;
+    saveLocalStores(state.stores);
+    renderMerchantSettingsPanel(store);
+    showToast(`價格同步雲端失敗已還原，請檢查權限或網路連線`);
+    return;
+  }
   showToast(`已更新「${item.name}」價格為 NT$${p}`);
 }
 
@@ -10573,6 +10922,7 @@ async function deleteMenuItem(idx) {
   const store = state.stores.find(s => s.id === state.merchantStoreId);
   if (!store || !store.menus[idx]) return;
   const targetItem = store.menus[idx];
+  const targetId = targetItem.id;
   const ok = await showAppConfirmModal({
     title: '刪除菜單品項',
     message: `確定要永久刪除「${targetItem.name} (NT$${targetItem.price})」嗎？`,
@@ -10582,7 +10932,9 @@ async function deleteMenuItem(idx) {
   if (!ok) {
     return;
   }
-  const removed = store.menus.splice(idx, 1)[0];
+  const liveIdx = store.menus.findIndex(m => String(m.id) === String(targetId));
+  if (liveIdx < 0) return;
+  const removed = store.menus.splice(liveIdx, 1)[0];
   state.lastLocalStoreConfigUpdateTs = Date.now();
   saveLocalStores(state.stores);
   renderMerchantSettingsPanel(store);
@@ -10602,12 +10954,19 @@ async function deleteMenuItem(idx) {
     const data = await res.json();
     if (data && String(data.message || '').includes('未知的操作請求')) {
       await syncStoreMenuToCloud(store);
+    } else if (!data || !data.success) {
+      throw new Error((data && data.message) || '雲端刪除品項失敗');
     }
-  } catch (e) {}
-  showToast(`已刪除品項：${removed.name}`);
+    showToast(`已刪除品項：${removed.name}`);
+  } catch (e) {
+    store.menus.splice(liveIdx, 0, removed);
+    saveLocalStores(state.stores);
+    renderMerchantSettingsPanel(store);
+    showToast(`刪除品項失敗已還原：${translateServerError(e.message || '請檢查網路連線')}`);
+  }
 }
 
-// #29 全店批次加料售罄切換（一鍵把所有含該加料選項的菜色同步設為售罄或恢復）
+// #29 全店批次加料售罄切換（一鍵把所有含該加料選項的菜色同步設為售罄或恢復；完整保留 subOptions 與物件格式）
 async function bulkToggleModifierChoiceSoldOut(choiceName) {
   if (!isMerchantSessionValidNow()) {
     checkMerchantSecurityGate();
@@ -10618,14 +10977,24 @@ async function bulkToggleModifierChoiceSoldOut(choiceName) {
   const target = String(choiceName || '').trim();
   if (!target) return;
 
+  const parseSpec = (c) => (typeof normalizeChoiceSpec === 'function'
+    ? normalizeChoiceSpec(c)
+    : {
+        label: String(Array.isArray(c) ? c[0] : (c && typeof c === 'object' ? (c.label || c.name || '') : c)).trim(),
+        extra: Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : Math.max(0, Number(c && (c.priceDelta ?? c.price)) || 0),
+        soldOut: Boolean(Array.isArray(c) ? c[2] : (c && c.soldOut)),
+        subOptions: Array.isArray(c) ? (Array.isArray(c[3]) ? c[3] : []) : (c && Array.isArray(c.subOptions) ? c.subOptions : [])
+      });
+
   let matchCount = 0;
   let soldOutCount = 0;
   store.menus.forEach(m => {
     Object.values(m.options || {}).forEach(grp => {
       (grp && Array.isArray(grp.choices) ? grp.choices : []).forEach(c => {
-        if (String(Array.isArray(c) ? c[0] : c).trim() === target) {
+        const spec = parseSpec(c);
+        if (spec.label === target) {
           matchCount++;
-          if (Array.isArray(c) && Boolean(c[2])) soldOutCount++;
+          if (spec.soldOut) soldOutCount++;
         }
       });
     });
@@ -10637,11 +11006,13 @@ async function bulkToggleModifierChoiceSoldOut(choiceName) {
     Object.values(m.options || {}).forEach(grp => {
       if (!grp || !Array.isArray(grp.choices)) return;
       grp.choices = grp.choices.map(c => {
-        const n = String(Array.isArray(c) ? c[0] : c).trim();
-        const p = Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : 0;
-        if (n === target) {
+        const spec = parseSpec(c);
+        if (spec.label === target) {
           touched = true;
-          return nextSoldOut ? [n, p, true] : [n, p];
+          if (spec.subOptions && spec.subOptions.length > 0) {
+            return { label: spec.label, priceDelta: spec.extra, soldOut: nextSoldOut, subOptions: spec.subOptions };
+          }
+          return nextSoldOut ? [spec.label, spec.extra, true] : [spec.label, spec.extra];
         }
         return c;
       });
@@ -10676,8 +11047,15 @@ async function syncSingleMenuItemToCloud(store, item) {
     const data = await res.json();
     if (data && String(data.message || '').includes('未知的操作請求')) {
       await syncStoreMenuToCloud(store);
+      return true;
     }
-  } catch (e) {}
+    if (!data || data.success === false) {
+      return false;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 function openMenuEditModal(menuIdx) {
@@ -10687,16 +11065,21 @@ function openMenuEditModal(menuIdx) {
 
   state.editingMenuStoreIndex = menuIdx;
   const item = store.menus[menuIdx];
+  state.editingMenuItemId = item.id;
 
   const groupsList = [];
   Object.entries(item.options || {}).forEach(([gName, grp]) => {
     const choicesArr = (grp && grp.choices) ? grp.choices : [];
     const cText = choicesArr.map(c => {
-      const n = Array.isArray(c) ? c[0] : c;
-      const p = Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : 0;
-      const so = Array.isArray(c) ? Boolean(c[2]) : false;
-      const base = p > 0 ? `${n}+${p}` : n;
-      return so ? `${base}[售罄]` : base;
+      const spec = typeof normalizeChoiceSpec === 'function'
+        ? normalizeChoiceSpec(c)
+        : {
+            label: String(Array.isArray(c) ? c[0] : (c && typeof c === 'object' ? (c.label || c.name || '') : c)).trim(),
+            extra: Array.isArray(c) ? Math.max(0, Number(c[1]) || 0) : Math.max(0, Number(c && (c.priceDelta ?? c.price)) || 0),
+            soldOut: Boolean(Array.isArray(c) ? c[2] : (c && c.soldOut))
+          };
+      const base = spec.extra > 0 ? `${spec.label}+${spec.extra}` : spec.label;
+      return spec.soldOut ? `${base}[售罄]` : base;
     }).join(', ');
     groupsList.push({
       name: gName,
@@ -11092,7 +11475,7 @@ function buildOptionsObjectFromTempList(tempOptionsList) {
     if (!gName || gName.startsWith('__')) return;
     const subMap = (g.rawSubOptionsByLabel && typeof g.rawSubOptionsByLabel === 'object') ? g.rawSubOptionsByLabel : {};
     const choices = String(g.choicesText || '')
-      .split(/[,，/]/)
+      .split(/[,，]/)
       .map(s => s.trim())
       .filter(Boolean)
       .map(rawTok => {
@@ -11115,6 +11498,8 @@ function buildOptionsObjectFromTempList(tempOptionsList) {
       if (grpObj.type === 'checkbox' || grpObj.type === 'qty') {
         if (Number(g.minSelect) > 0) grpObj.minSelect = Math.max(0, parseInt(g.minSelect, 10));
         if (Number(g.maxSelect) > 0) grpObj.maxSelect = Math.max(0, parseInt(g.maxSelect, 10));
+      } else if (g.minSelect !== undefined && g.minSelect !== null && Number(g.minSelect) === 0) {
+        grpObj.minSelect = 0;
       }
       newOptions[gName] = grpObj;
     }
@@ -11128,8 +11513,12 @@ async function saveEditedMenuItem() {
     return;
   }
   const store = state.stores.find(s => s.id === state.merchantStoreId);
-  const idx = state.editingMenuStoreIndex;
-  if (!store || idx < 0 || !store.menus[idx]) return;
+  if (!store) return;
+  let idx = state.editingMenuItemId
+    ? (store.menus || []).findIndex(m => String(m.id) === String(state.editingMenuItemId))
+    : state.editingMenuStoreIndex;
+  if (idx < 0 || !store.menus[idx]) return;
+  state.editingMenuStoreIndex = idx;
 
   if (!isCurrentMerchantManager()) {
     const mgrAuth = await requestManagerPinOverride('修改餐點價格與規格', store.id);
@@ -12276,6 +12665,12 @@ async function toggleStaffAccountUi(accId) {
   if (!isMerchantSessionValidNow()) { checkMerchantSecurityGate(); return; }
   const store = state.stores.find(s => s.id === state.merchantStoreId);
   if (!store || !accId) return;
+  let mgrOverridePin = '';
+  if (!isCurrentMerchantManager()) {
+    const mgrAuth = await requestManagerPinOverride(t('切換員工帳號停用/啟用', 'Toggle Staff Account'), store.id);
+    if (!mgrAuth) return;
+    mgrOverridePin = mgrAuth.managerOverridePin;
+  }
   try {
     const res = await fetch(GAS_URL, {
       method: 'POST',
@@ -12284,6 +12679,7 @@ async function toggleStaffAccountUi(accId) {
       body: JSON.stringify({
         action: 'updateStaffSecurityConfig',
         ...getMerchantAuthPayload(),
+        managerOverridePin: mgrOverridePin,
         storeId: store.id,
         toggleStaffAccountId: accId
       })
@@ -12303,6 +12699,12 @@ async function removeStaffAccountUi(accId) {
   if (!isMerchantSessionValidNow()) { checkMerchantSecurityGate(); return; }
   const store = state.stores.find(s => s.id === state.merchantStoreId);
   if (!store || !accId) return;
+  let mgrOverridePin = '';
+  if (!isCurrentMerchantManager()) {
+    const mgrAuth = await requestManagerPinOverride(t('刪除員工獨立 PIN 帳號', 'Delete Staff PIN Account'), store.id);
+    if (!mgrAuth) return;
+    mgrOverridePin = mgrAuth.managerOverridePin;
+  }
   const ok = await showAppConfirmModal({
     title: t('刪除員工獨立 PIN 帳號', 'Delete Staff PIN Account'),
     message: t('確定刪除此員工的個人 PIN 帳號嗎？刪除後該 PIN 將立即失效。', 'Delete this personal staff PIN? It will stop working immediately.'),
@@ -12318,6 +12720,7 @@ async function removeStaffAccountUi(accId) {
       body: JSON.stringify({
         action: 'updateStaffSecurityConfig',
         ...getMerchantAuthPayload(),
+        managerOverridePin: mgrOverridePin,
         storeId: store.id,
         removeStaffAccountId: accId
       })
@@ -12478,26 +12881,40 @@ async function saveLineMessagingConfig() {
 // ==================== XP 自動列印引擎 (搭配 auto_print.vbs) ====================
 const AUTO_PRINT_ENABLED = new URLSearchParams(location.search).get('autoprint') === '1';
 const PRINTED_KEY = 'mealflow_printed_orders';
-let printedIds = new Set(JSON.parse(localStorage.getItem(PRINTED_KEY) || '[]'));
-let isFirstLoad = true;
+let printedIds = (() => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PRINTED_KEY) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (e) {
+    return new Set();
+  }
+})();
+const firstLoadSeenStores = {};
 let printQueue = [];
 let isPrinting = false;
 
-function checkAndAutoPrint(orders) {
-  if (!AUTO_PRINT_ENABLED) return;
+function savePrintedIdsSafe() {
+  try {
+    localStorage.setItem(PRINTED_KEY, JSON.stringify([...printedIds].slice(-300)));
+  } catch (e) {}
+}
 
-  // 1. 第一次載入：把現有舊單全部標記為已看過，不觸發列印
-  if (isFirstLoad) {
-    orders.forEach(o => printedIds.add(o.orderId));
-    localStorage.setItem(PRINTED_KEY, JSON.stringify([...printedIds].slice(-300))); // 最多存300筆防爆
-    isFirstLoad = false;
+function checkAndAutoPrint(orders) {
+  if (!AUTO_PRINT_ENABLED || !Array.isArray(orders)) return;
+  const storeKey = String((state && state.merchantStoreId) || 'DEFAULT');
+
+  // 1. 各店第一次載入：把現有舊單全部標記為已看過，避免切店或剛開啟時整批狂印
+  if (!firstLoadSeenStores[storeKey]) {
+    orders.forEach(o => { if (o && o.orderId) printedIds.add(o.orderId); });
+    savePrintedIdsSafe();
+    firstLoadSeenStores[storeKey] = true;
     return;
   }
 
   // 2. 找出還沒印過的新訂單，丟進排隊佇列
   let hasNew = false;
   orders.forEach(order => {
-    if (!printedIds.has(order.orderId)) {
+    if (order && order.orderId && !printedIds.has(order.orderId)) {
       printedIds.add(order.orderId);
       printQueue.push(order);
       hasNew = true;
@@ -12505,32 +12922,45 @@ function checkAndAutoPrint(orders) {
   });
 
   if (hasNew) {
-    // 確保存檔並啟動佇列
-    localStorage.setItem(PRINTED_KEY, JSON.stringify([...printedIds].slice(-300)));
+    savePrintedIdsSafe();
     processPrintQueue();
   }
 }
 
 function processPrintQueue() {
   if (isPrinting || printQueue.length === 0) return;
-  isPrinting = true;
-
-  const nextOrder = printQueue.shift();
-
-  // 呼叫 MealFlow 內建的預覽 Modal，強制轉為 80mm 顧客聯模式
-  if (typeof openReceiptPrintModal === 'function') {
-    openReceiptPrintModal(nextOrder.orderId, 'CUSTOMER');
+  // 若收銀員正在核對交班日結單（共用 #receiptPrintModal），延後 2 秒待其關閉後再印，絕不覆蓋日結單！
+  const modalEl = document.getElementById('receiptPrintModal');
+  const isZReportOpen = Boolean(modalEl && modalEl.classList.contains('open') && modalEl.querySelector('.z-report-table'));
+  if (isZReportOpen) {
+    setTimeout(processPrintQueue, 2000);
+    return;
   }
 
-  // 等待 0.5 秒讓網頁 DOM 渲染出小票畫面
+  isPrinting = true;
+  const nextOrder = printQueue.shift();
+
+  try {
+    if (typeof openReceiptPrintModal === 'function') {
+      openReceiptPrintModal(nextOrder.orderId, 'CUSTOMER');
+    }
+  } catch (e) {
+    isPrinting = false;
+    setTimeout(processPrintQueue, 500);
+    return;
+  }
+
   setTimeout(() => {
-    window.print(); // 觸發 XP 列印視窗，由 vbs 接手按 Enter
-    
-    // 等 2.5 秒讓印表機吐紙與 vbs 消化完，再關閉畫面印下一張
-    setTimeout(() => {
-      if (typeof closeReceiptPrintModal === 'function') closeReceiptPrintModal();
-      isPrinting = false;
-      processPrintQueue();
-    }, 2500);
+    try {
+      window.print();
+    } catch (e) {} finally {
+      setTimeout(() => {
+        try {
+          if (typeof closeReceiptPrintModal === 'function') closeReceiptPrintModal();
+        } catch (e) {}
+        isPrinting = false;
+        processPrintQueue();
+      }, 2500);
+    }
   }, 500);
 }

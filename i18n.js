@@ -2849,8 +2849,10 @@ function syncHeaderLanguageControls() {
 
   const lineBtnText = document.getElementById('headerLineBtnText');
   if (lineBtnText && typeof state !== 'undefined' && state && state.lineProfile) {
+    const safeLineName = String(state.lineProfile.lineDisplayName || '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     lineBtnText.innerHTML = state.lineProfile.isBound
-      ? iconHtml('check') + t(`已綁定 (${state.lineProfile.lineDisplayName})`, `Alerts On`, `通知ON`, `알림ON`)
+      ? iconHtml('check') + t(`已綁定 (${safeLineName})`, `Alerts On`, `通知ON`, `알림ON`)
       : iconHtml('bell') + t('綁定取餐通知', 'Pickup Alerts', '受取通知連携', '픽업 알림');
   }
 

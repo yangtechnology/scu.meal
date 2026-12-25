@@ -47,18 +47,40 @@
     return CONFIG.DEFAULT_BACKEND;
   }
 
+  const ALLOWED_CUSTOM_API_HOSTS = new Set([
+    'mealflow-api.mealflow-scu.workers.dev',
+    'api.yangtechnology.com',
+    '127.0.0.1',
+    'localhost'
+  ]);
+
+  function isTrustedCustomApiUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || '').trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      if (parsed.protocol === 'http:' && parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return false;
+      return ALLOWED_CUSTOM_API_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+
   function resolveApiUrl() {
     try {
       const sp = new URLSearchParams(window.location.search);
       const customCfUrl = String(sp.get('cfUrl') || '').trim();
-      if (customCfUrl && /^https?:\/\//i.test(customCfUrl)) {
+      if (customCfUrl && isTrustedCustomApiUrl(customCfUrl)) {
         try { sessionStorage.setItem('mealflow_custom_cf_url', customCfUrl); } catch {}
         return customCfUrl;
       }
       const savedCustom = String(sessionStorage.getItem('mealflow_custom_cf_url') || '').trim();
+      const safeSavedCustom = isTrustedCustomApiUrl(savedCustom) ? savedCustom : '';
+      if (savedCustom && !safeSavedCustom) {
+        try { sessionStorage.removeItem('mealflow_custom_cf_url'); } catch {}
+      }
       const mode = getSelectedEnvMode();
       if (mode === 'local') return CONFIG.LOCAL_WORKER_URL;
-      if (mode === 'cf') return savedCustom || CONFIG.CF_WORKER_URL || CONFIG.GAS_URL;
+      if (mode === 'cf') return safeSavedCustom || CONFIG.CF_WORKER_URL || CONFIG.GAS_URL;
     } catch {}
     return CONFIG.GAS_URL;
   }
