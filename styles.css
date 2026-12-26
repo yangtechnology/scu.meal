@@ -10695,8 +10695,8 @@ body.mimi-chat-open {
 
 .mimi-read-tag {
   font-size: 0.64rem;
-  font-weight: 850;
-  color: #64748B;
+  font-weight: 750;
+  color: #94A3B8;
   line-height: 1.15;
   white-space: nowrap;
   opacity: 0;
@@ -10877,9 +10877,20 @@ body.mimi-chat-open {
 .mimi-composer-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   box-sizing: border-box;
+  background: #F1F5F9;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 4px 5px 4px 15px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mimi-composer-bar:focus-within {
+  background: #FFFFFF;
+  border-color: #FF5A1F;
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.12);
 }
 
 .mimi-composer-input {
@@ -10888,41 +10899,46 @@ body.mimi-chat-open {
   width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  border: 1.5px solid #E2E8F0;
-  background: #F8FAFC;
-  border-radius: 999px;
-  padding: 10px 15px;
+  border: none;
+  background: transparent;
+  padding: 6px 4px 6px 0;
   font-size: 16px;
-  line-height: 1.3;
+  line-height: 1.35;
   color: #0F172A;
   outline: none;
   -webkit-appearance: none;
 }
 
-.mimi-composer-input:focus {
-  border-color: #0D9488;
-  background: #FFFFFF;
+.mimi-composer-input::placeholder {
+  color: #94A3B8;
 }
 
 .mimi-send-btn {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #0D9488 0%, #0284C7 100%);
+  background: #FF5A1F;
   color: #FFFFFF;
-  font-size: 1rem;
-  font-weight: 900;
   cursor: pointer;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.15s ease, transform 0.12s ease;
+  box-shadow: 0 2px 6px rgba(255, 90, 31, 0.28);
+  transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+}
+
+.mimi-send-btn:hover {
+  background: #EA580C;
+}
+
+.mimi-send-btn:active {
+  transform: scale(0.92);
 }
 
 .mimi-send-btn.is-sending {
-  opacity: 0.52;
+  opacity: 0.45;
   pointer-events: none;
 }
 
@@ -11175,9 +11191,413 @@ body.mimi-chat-open {
 }
 
 .ai-prep-closed-icon {
-  font-size: 2rem;
-  line-height: 1;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #DCFCE7;
+  color: #047857;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+}
+
+.ai-prep-closed-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.attr-color-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.attr-group-accent-bar {
+  width: 4px;
+  height: 14px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.attr-group-accent-bar.guided {
+  background: #EA580C;
+}
+
+.attr-group-accent-bar.self {
+  background: #475569;
+}
+
+/* 升級版兩段式餐點回饋（送出即鎖定感謝卡 + 可改進留言輸入） */
+.ticket-feedback-card.is-submitted {
+  background: #F0FDF4;
+  border-color: #86EFAC;
+}
+
+.ticket-fb-done-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #166534;
+  font-size: 0.9rem;
+}
+
+.ticket-fb-done-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #16A34A;
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ticket-fb-done-summary {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: #15803D;
+  font-weight: 750;
+}
+
+.ticket-fb-done-tags {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.ticket-fb-done-tags span {
+  background: #FFFFFF;
+  border: 1px solid #BBF7D0;
+  color: #166534;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.ticket-fb-done-comment {
+  margin-top: 7px;
+  padding: 7px 10px;
+  background: #FFFFFF;
+  border-radius: 9px;
+  border: 1px solid #DCFCE7;
+  color: #334155;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.ticket-fb-btn.active.improve {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+  color: #B91C1C;
+}
+
+.ticket-fb-step2 {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #E2E8F0;
+  text-align: left;
+  animation: fadeIn 0.16s ease;
+}
+
+.ticket-fb-step2-label {
+  font-size: 0.76rem;
+  font-weight: 850;
+  color: #475569;
+  margin-bottom: 7px;
+}
+
+.ticket-fb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+
+.ticket-fb-chip {
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #334155;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ticket-fb-chip.selected {
+  background: #0F172A;
+  border-color: #0F172A;
+  color: #FFFFFF;
+}
+
+.ticket-fb-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1.5px solid #CBD5E1;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: #0F172A;
+  background: #FFFFFF;
+  resize: none;
+  outline: none;
+  margin-bottom: 9px;
+}
+
+.ticket-fb-textarea:focus {
+  border-color: #FF5A1F;
+}
+
+.ticket-fb-submit-btn {
+  width: 100%;
+  border: none;
+  background: #0F172A;
+  color: #FFFFFF;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+/* ==================== LINE Pay 回調專屬 MealFlow 品牌動態等待頁（源自品牌片頭動畫） ==================== */
+html.mf-lp-verifying body {
+  overflow: hidden !important;
+}
+
+.mf-lp-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFFFFF 64%, #F8FAFC 100%);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+html.mf-lp-verifying .mf-lp-splash,
+.mf-lp-splash.is-active {
+  display: flex;
+  opacity: 1;
+}
+
+.mf-lp-splash.is-leaving {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.mf-lp-splash-inner {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.mf-lp-stage {
+  position: relative;
+  width: 296px;
+  max-width: 82vw;
+  aspect-ratio: 540 / 302;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.mf-lp-anim-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.mf-lp-success-panel,
+.mf-lp-error-brand {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  opacity: 0;
+  transform: scale(0.84);
+  pointer-events: none;
+  transition: opacity 0.26s ease, transform 0.32s cubic-bezier(0.22, 1.3, 0.36, 1);
+  z-index: 3;
+}
+
+.mf-lp-success-badge {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #22C55E 0%, #10B981 100%);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 14px 30px rgba(16, 185, 129, 0.36);
+}
+
+.mf-lp-official-icon {
+  height: 72px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.mf-lp-official-wordmark {
+  height: 26px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.mf-lp-splash.is-success .mf-lp-anim-img,
+.mf-lp-splash.is-error .mf-lp-anim-img {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
+.mf-lp-splash.is-success .mf-lp-success-panel {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.mf-lp-splash.is-error .mf-lp-error-brand {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.mf-lp-status-card {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 18px;
+  padding: 18px 18px 16px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.mf-lp-status-title {
+  font-size: 1.04rem;
+  font-weight: 950;
+  color: #0F172A;
+}
+
+.mf-lp-splash.is-success .mf-lp-status-title {
+  color: #047857;
+}
+
+.mf-lp-splash.is-error .mf-lp-status-title {
+  color: #B91C1C;
+}
+
+.mf-lp-status-sub {
+  font-size: 0.82rem;
+  color: #64748B;
+  font-weight: 700;
+  margin-top: 5px;
+  line-height: 1.45;
+}
+
+.mf-lp-flow-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+  margin: 14px 0 12px;
+}
+
+.mf-lp-flow-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22C55E 0%, #14B8A6 60%, #06B6D4 100%);
+  animation: mfLpFlowBar 1.35s ease-in-out infinite;
+}
+
+.mf-lp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  margin-top: 10px;
+}
+
+.mf-lp-step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #94A3B8;
+}
+
+.mf-lp-step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #CBD5E1;
+  flex-shrink: 0;
+}
+
+.mf-lp-step.done {
+  color: #047857;
+}
+
+.mf-lp-step.done .mf-lp-step-dot {
+  background: #10B981;
+}
+
+.mf-lp-step.active {
+  color: #0F172A;
+}
+
+.mf-lp-step.active .mf-lp-step-dot {
+  background: #14B8A6;
+  box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.22);
+}
+
+.mf-lp-error-actions {
+  margin-top: 14px;
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.mf-lp-footnote {
+  margin-top: 14px;
+  font-size: 0.74rem;
+  font-weight: 750;
+  color: #94A3B8;
+}
+
+@keyframes mfLpFlowBar {
+  0% { left: -45%; }
+  100% { left: 105%; }
 }
 
 .ai-prep-closed-body {

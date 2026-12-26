@@ -8587,20 +8587,20 @@ function copyMerchantSalesProofReport(storeName, startDate, endDate) {
   const aovLift = (guided.aov > 0 && unguided.aov > 0) ? (guided.aov - unguided.aov) : 0;
   const totalGrowthImpact = (attr.systemGuidedRevenue || 0) + (attr.paidOptionAddonRevenue || 0);
   const lines = [
-    `📊【MealFlow 點餐來源成績單】（${storeName}｜${startDate} ~ ${endDate}）`,
-    `• 系統幫老闆多賣的業績：NT$ ${totalGrowthImpact.toLocaleString()}（系統推薦位置多賣 $${(attr.systemGuidedRevenue || 0).toLocaleString()}／${attr.systemGuidedQty || 0} 份 ＋ 客製加料多賣 $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}）`
+    `【MealFlow 餐點來源成績單】（${storeName}｜${startDate} ~ ${endDate}）`,
+    `- 系統推薦＋客製加料增收：NT$ ${totalGrowthImpact.toLocaleString()}（系統推薦位置 $${(attr.systemGuidedRevenue || 0).toLocaleString()}／${attr.systemGuidedQty || 0} 份 ＋ 客製加料 $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}）`
   ];
   if (guided.orders > 0 && unguided.orders > 0) {
-    lines.push(`• 客單價比較：有加購／加料的客人平均花 NT$ ${guided.aov} vs 只自己滑菜單平均花 NT$ ${unguided.aov}${aovLift > 0 ? `（每單多賺 +$${aovLift}）` : ''}`);
+    lines.push(`- 客單價比較：有加購／加料單均消 NT$ ${guided.aov} vs 一般自選單均消 NT$ ${unguided.aov}${aovLift > 0 ? `（每單多賺 +$${aovLift}）` : ''}`);
   }
   if (grp.orders > 0 && single.orders > 0) {
-    lines.push(`• 揪團訂效果：揪團平均一團花 NT$ ${grp.aov}（${grp.orders} 團）vs 單人線上點餐平均 NT$ ${single.aov}`);
+    lines.push(`- 揪團訂效益：揪團單均消 NT$ ${grp.aov}（${grp.orders} 團）vs 單人線上單均消 NT$ ${single.aov}`);
   }
   const topSources = (attr.sources || []).slice(0, 8);
   if (topSources.length > 0) {
-    lines.push('— 餐點從哪裡點來的 —');
+    lines.push('— 餐點來源明細 —');
     topSources.forEach(s => {
-      lines.push(`  ${s.isSystemGuided ? '✨ 系統推銷｜' : '• '}${s.label}：${s.qty} 份（NT$ ${s.revenue.toLocaleString()} / ${s.sharePct}%）`);
+      lines.push(`  ${s.isSystemGuided ? '[系統推薦] ' : '[自選/櫃檯] '}${s.label}：${s.qty} 份（NT$ ${s.revenue.toLocaleString()} / ${s.sharePct}%）`);
     });
   }
   const text = lines.join('\n');
@@ -9141,11 +9141,11 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
               <div class="ai-prep-empty error">${escapeHtml(fcError)}</div>
             ` : fc && isClosedDay ? `
               <div class="ai-prep-closed-card">
-                <div class="ai-prep-closed-icon">🛌</div>
+                <div class="ai-prep-closed-icon" aria-hidden="true">${ic('clock') || '<svg class="mf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'}</div>
                 <div class="ai-prep-closed-body">
                   <div class="ai-prep-closed-title">
                     ${escapeHtml(t(
-                      `${fc.targetDate || ''}（${fc.targetDayOfWeek || ''}）為本店公休日，免備料！`,
+                      `${fc.targetDate || ''}（${fc.targetDayOfWeek || ''}）為本店公休日，免備料`,
                       `${fc.targetDate || ''} (${fc.targetDayOfWeek || ''}) — Store Closed (No Prep Needed)`
                     ))}
                   </div>
@@ -9157,14 +9157,14 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                   </div>
                   ${(w || cal) ? `
                     <div class="ai-prep-closed-chips">
-                      ${w ? `<span>🌤️ ${escapeHtml(w.conditionLabel || '')} ${w.tempMin}–${w.tempMax}°C · ${t('降雨', 'Rain')} ${w.rainProb}%</span>` : ''}
-                      ${cal ? `<span>📅 ${escapeHtml(cal.label || '')}</span>` : ''}
+                      ${w ? `<span>${t('外雙溪天氣', 'Weather')}：${escapeHtml(w.conditionLabel || '')} ${w.tempMin}–${w.tempMax}°C · ${t('降雨', 'Rain')} ${w.rainProb}%</span>` : ''}
+                      ${cal ? `<span>${t('行事曆', 'Calendar')}：${escapeHtml(cal.label || '')}</span>` : ''}
                     </div>
                   ` : ''}
                 </div>
                 ${fc.nextOpenDate ? `
                   <button type="button" class="btn-tip-action ai-prep-nextopen-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, false, ${escapeJsAttr(fc.nextOpenDate)})">
-                    🔮 ${escapeHtml(t(
+                    ${ic('sparkles')} ${escapeHtml(t(
                       `改預測下個營業日 (${fc.nextOpenDate} ${fc.nextOpenDow || ''})`,
                       `Forecast Next Open Day (${fc.nextOpenDate})`
                     ))}
@@ -9256,20 +9256,21 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
           if (s && s.source) srcByKey[s.source] = s;
         });
 
+        const icAttr = typeof mfIcon === 'function' ? mfIcon : () => '';
         const GUIDED_CATALOG = [
-          { key: 'popular_top', icon: '🔥', label: t('首頁「人氣必點」按的', 'Home Top 4 Popular'), color: '#D97706' },
-          { key: 'checkout_impulse', icon: '🛒', label: t('結帳前「順手帶加購區」按的', 'Checkout Quick Add-ons'), color: '#EA580C' },
-          { key: 'cart_upsell', icon: '🐾', label: t('購物車「小咪推薦加點」按的', "Cart Mimi's Picks"), color: '#F97316' },
-          { key: 'combo_nudge', icon: '🎁', label: t('組合優惠「一缺一湊單」按的', 'Combo Nudge Add-on'), color: '#059669' },
-          { key: 'threshold_nudge', icon: '🎯', label: t('滿額折抵「湊滿額進度條」按的', 'Discount Threshold Add-on'), color: '#10B981' },
-          { key: 'ai_concierge', icon: '💬', label: t('問「小咪」聊天室點進去的', 'Mimi Chat Recommendation'), color: '#6366F1' },
-          { key: 'quick_reorder', icon: '⚡', label: t('「再點一次」快速回購', '1-Tap Reorder'), color: '#0EA5E9' },
-          { key: 'group_plusone', icon: '👥', label: t('揪團訂「跟朋友 ＋1」按的', 'Group Order +1 Copy'), color: '#EC4899' }
+          { key: 'popular_top', label: t('首頁「人氣必點」按的', 'Home Top 4 Popular'), color: '#D97706' },
+          { key: 'checkout_impulse', label: t('結帳前「順手帶加購區」按的', 'Checkout Quick Add-ons'), color: '#EA580C' },
+          { key: 'cart_upsell', label: t('購物車「小咪推薦加點」按的', "Cart Mimi's Picks"), color: '#F97316' },
+          { key: 'combo_nudge', label: t('組合優惠「一缺一湊單」按的', 'Combo Nudge Add-on'), color: '#059669' },
+          { key: 'threshold_nudge', label: t('滿額折抵「湊滿額進度條」按的', 'Discount Threshold Add-on'), color: '#10B981' },
+          { key: 'ai_concierge', label: t('問「小咪」聊天室點進去的', 'Mimi Chat Recommendation'), color: '#6366F1' },
+          { key: 'quick_reorder', label: t('「再點一次」快速回購', '1-Tap Reorder'), color: '#0EA5E9' },
+          { key: 'group_plusone', label: t('揪團訂「跟朋友 ＋1」按的', 'Group Order +1 Copy'), color: '#EC4899' }
         ];
         const SELF_CATALOG = [
-          { key: 'menu_browse', icon: '📱', label: t('客人自己滑菜單點的', 'Browsed Menu Directly'), color: '#64748B' },
-          { key: 'group_order', icon: '👥', label: t('揪團訂團員自己滑菜單', 'Group Member Menu Browse'), color: '#8B5CF6' },
-          { key: 'pos_counter', icon: '🖥️', label: t('現場 POS 櫃檯點的', 'In-Store POS Counter'), color: '#334155' }
+          { key: 'menu_browse', label: t('客人自己滑菜單點的', 'Browsed Menu Directly'), color: '#64748B' },
+          { key: 'group_order', label: t('揪團訂團員自己滑菜單', 'Group Member Menu Browse'), color: '#8B5CF6' },
+          { key: 'pos_counter', label: t('現場 POS 櫃檯點的', 'In-Store POS Counter'), color: '#334155' }
         ];
 
         const allTotalRev = Math.max(1, (Array.isArray(attr.sources) ? attr.sources : []).reduce((s, x) => s + (Number(x.revenue) || 0), 0));
@@ -9293,7 +9294,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
             <div class="attr-src-row ${isZero ? 'is-zero' : ''}">
               <div class="attr-src-top">
                 <span class="attr-src-name">
-                  <span>${r.icon}</span>
+                  <span class="attr-color-dot" style="background:${r.color};"></span>
                   <span>${escapeHtml(r.label)}</span>
                 </span>
                 <span class="attr-src-val">
@@ -9313,20 +9314,20 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
           <div class="chart-card attribution-roi-card" style="margin-bottom:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
               <div>
-                <span style="font-weight:950; font-size:0.98rem; color:#0F172A;">📊 ${t('顧客的餐點都是從哪裡點來的？', 'Where Did Every Ordered Dish Come From?')}</span>
+                <span style="font-weight:950; font-size:0.98rem; color:#0F172A;">${t('顧客的餐點都是從哪裡點來的？', 'Where Did Every Ordered Dish Come From?')}</span>
                 <div style="font-size:0.76rem; color:#64748B; font-weight:750; margin-top:2px;">${t('幫老闆一眼看懂：哪些是「系統幫你多推銷的」、哪些是「客人自己滑菜單或現場點的」', 'See at a glance what MealFlow upsold vs. what customers browsed on their own')}</div>
               </div>
-              <button type="button" class="btn-tip-action" style="padding:6px 12px; font-size:0.76rem; background:#0F172A;" onclick="copyMerchantSalesProofReport(${escapeJsAttr(store.name)}, ${escapeJsAttr(startDate)}, ${escapeJsAttr(endDate)})">📋 ${t('複製給店家的成績單', 'Copy Sales Report')}</button>
+              <button type="button" class="btn-tip-action" data-no-spinner="1" style="padding:6px 12px; font-size:0.76rem; background:#0F172A; display:inline-flex; align-items:center; gap:5px;" onclick="copyMerchantSalesProofReport(${escapeJsAttr(store.name)}, ${escapeJsAttr(startDate)}, ${escapeJsAttr(endDate)})">${icAttr('copy')} ${t('複製給店家的成績單', 'Copy Sales Report')}</button>
             </div>
 
             <div class="attribution-kpi-strip">
               <div class="attribution-kpi-box accent">
-                <div class="attribution-kpi-lbl">✨ ${t('系統幫你多賣的業績', 'Extra Sales From MealFlow')}</div>
+                <div class="attribution-kpi-lbl">${t('系統幫你多賣的業績', 'Extra Sales From MealFlow')}</div>
                 <div class="attribution-kpi-val">NT$ ${totalImpactRev.toLocaleString()}</div>
                 <div class="attribution-kpi-sub">${t(`推薦位置多賣 $${guidedRev.toLocaleString()}（${guidedQty} 份）＋ 客製加料多賣 $${addonRev.toLocaleString()}`, `Recommendations $${guidedRev.toLocaleString()} (${guidedQty}) + Paid Add-ons $${addonRev.toLocaleString()}`)}</div>
               </div>
               <div class="attribution-kpi-box">
-                <div class="attribution-kpi-lbl">💰 ${t('有加購／加料 vs 只自己滑菜單', 'With Add-ons vs Plain Orders')}</div>
+                <div class="attribution-kpi-lbl">${t('有加購／加料 vs 只自己滑菜單', 'With Add-ons vs Plain Orders')}</div>
                 <div class="attribution-kpi-val" style="color:#059669;">
                   ${guided.orders > 0
                     ? (aovDiff > 0 ? t(`每單多花 +$${aovDiff}`, `+$${aovDiff} / order`) : `NT$ ${guided.aov}`)
@@ -9336,7 +9337,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                 <div class="attribution-kpi-sub">${t(`有加購／加料平均花 $${guided.aov}（${guided.orders} 單）｜單純自己點平均花 $${unguided.aov}（${unguided.orders} 單）`, `Add-on avg $${guided.aov} (${guided.orders}) | Plain avg $${unguided.aov} (${unguided.orders})`)}</div>
               </div>
               <div class="attribution-kpi-box">
-                <div class="attribution-kpi-lbl">👥 ${t('揪團訂 vs 單人線上點', 'Group Order vs Solo Online')}</div>
+                <div class="attribution-kpi-lbl">${t('揪團訂 vs 單人線上點', 'Group Order vs Solo Online')}</div>
                 <div class="attribution-kpi-val" style="color:#7C3AED;">${grp.orders > 0 ? `NT$ ${grp.aov} / ${t('團', 'grp')}` : t('此區間無揪團', 'No groups yet')}</div>
                 <div class="attribution-kpi-sub">${t(`揪團 ${grp.orders} 團（均 $${grp.aov}）｜單人線上 ${single.orders} 單（均 $${single.aov}）`, `Group ${grp.orders} (avg $${grp.aov}) | Solo ${single.orders} (avg $${single.aov})`)}</div>
               </div>
@@ -9345,7 +9346,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
             <div class="attr-plain-grid">
               <div class="attr-group-block guided">
                 <div class="attr-group-head">
-                  <span>✨ ${t('系統幫忙推銷來的', 'Sold via MealFlow Prompts')}</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px;"><span class="attr-group-accent-bar guided"></span>${t('系統幫忙推銷來的', 'Sold via MealFlow Prompts')}</span>
                   <strong>${guidedQty} ${pcsUnit} · NT$ ${guidedRev.toLocaleString()}</strong>
                 </div>
                 <div class="attr-src-list">
@@ -9354,16 +9355,16 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
               </div>
               <div class="attr-group-block self">
                 <div class="attr-group-head">
-                  <span>📖 ${t('客人自己點 / 現場櫃檯', 'Customer Self-Browse / POS')}</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px;"><span class="attr-group-accent-bar self"></span>${t('客人自己點 / 現場櫃檯', 'Customer Self-Browse / POS')}</span>
                   <strong>${selfQty} ${pcsUnit} · NT$ ${selfRev.toLocaleString()}</strong>
                 </div>
                 <div class="attr-src-list">
                   ${selfRows.map(renderSourceRow).join('')}
                 </div>
                 <div class="attr-plain-footnote">
-                  💡 ${escapeHtml(t(
-                    '小提醒：舊訂單（本追蹤功能上線前）沒有來源記錄，都會歸在「客人自己滑菜單點的」；即日起每筆新訂單只要客人點了人氣必點、順手帶、小咪推薦或揪團＋1，左邊就會立刻跳出數字！',
-                    'Note: Legacy orders placed before tracking launched default to Menu Browse. Every new order from now on tracks exact source automatically.'
+                  <strong>${t('說明：', 'Note: ')}</strong>${escapeHtml(t(
+                    '舊訂單（本追蹤功能上線前）沒有來源記錄，都會歸在「客人自己滑菜單點的」；即日起每筆新訂單只要客人點了人氣必點、順手帶、小咪推薦或揪團＋1，左側就會即時更新數字。',
+                    'Legacy orders placed before tracking launched default to Menu Browse. Every new order tracks exact source automatically.'
                   ))}
                 </div>
               </div>
@@ -10681,7 +10682,7 @@ function renderMerchantSettingsPanel(store) {
                 <div class="settings-form-grid">
                   <div>
                     <label class="field-label">${t('LINE Channel ID', 'LINE Channel ID')}</label>
-                    <input type="text" id="cfgStoreLineClientId" class="select-input" placeholder="2012260287" value="${escapeHtml(store.customLineClientId || '')}">
+                    <input type="text" id="cfgStoreLineClientId" class="select-input" placeholder="2012259658" value="${escapeHtml(store.customLineClientId || '')}">
                   </div>
                   <div>
                     <label class="field-label">${t('LINE Channel Secret', 'LINE Channel Secret')}</label>
@@ -10696,7 +10697,7 @@ function renderMerchantSettingsPanel(store) {
                 <div class="settings-form-grid">
                   <div>
                     <label class="field-label">${t('預設 Channel ID', 'Default Channel ID')}</label>
-                    <input type="text" id="cfgSysLineClientId" class="select-input" placeholder="2012260287" value="${escapeHtml(state.lineProfile.customClientId || DEFAULT_LINE_CLIENT_ID)}">
+                    <input type="text" id="cfgSysLineClientId" class="select-input" placeholder="2012259658" value="${escapeHtml(state.cloudLineLoginClientId || state.lineProfile.customClientId || DEFAULT_LINE_CLIENT_ID)}">
                   </div>
                   <div>
                     <label class="field-label">${t('預設 Channel Secret', 'Default Channel Secret')}</label>

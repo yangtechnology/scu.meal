@@ -16,7 +16,7 @@ const BRAND_CONFIG = {
 const GAS_URL = (window.MEALFLOW_REALTIME_CONFIG && typeof window.MEALFLOW_REALTIME_CONFIG.resolveApiUrl === 'function')
   ? window.MEALFLOW_REALTIME_CONFIG.resolveApiUrl()
   : 'https://script.google.com/macros/s/AKfycbzN2e0bi-jQG5RvGBpZYu5190f2JfX-6P1C8DxUy2aPyrrpbJpBl0oaTwYFRhAyBl8/exec';
-const DEFAULT_LINE_CLIENT_ID = localStorage.getItem('mealflow_system_line_client_id') || '2012260287';
+const DEFAULT_LINE_CLIENT_ID = localStorage.getItem('mealflow_system_line_client_id') || '2012259658';
 const AI_DISCOUNT_MIN_SUBTOTAL = 60; // 離峰現金折抵最低消費門檻 (NT$ 60，不含免洗餐具費)
 const LARGE_ORDER_DEPOSIT_THRESHOLD = 500; // 大額預訂團單門檻 (≥ NT$ 500 須線上支付或提前至櫃檯付訂確認)
 
@@ -3685,7 +3685,7 @@ function ensureSharedModalsMounted() {
             </div>
             <div class="mimi-composer-bar">
               <input type="text" id="aiUserQueryInput" class="mimi-composer-input" enterkeyhint="send" autocomplete="off" placeholder="傳訊息給小咪..." onfocus="handleMimiInputFocus()" onblur="handleMimiInputBlur()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); askAiConcierge(); }">
-              <button type="button" id="mimiSendBtn" class="mimi-send-btn" data-no-spinner="1" onclick="askAiConcierge()" aria-label="發送">➤</button>
+              <button type="button" id="mimiSendBtn" class="mimi-send-btn" data-no-spinner="1" onclick="askAiConcierge()" aria-label="發送"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
             </div>
           </div>
         </div>
@@ -6401,6 +6401,11 @@ async function approveOnlinePaymentModal(storeId, amount, orderId = '') {
         clearInterval(state.linePayCountdownTimer);
         state.linePayCountdownTimer = null;
       }
+      try {
+        const lpPrefix = (window.MEALFLOW_FORCED_ROUTE === 'order' || /\/order(\/|$)/.test(window.location.pathname)) ? '../' : './';
+        const warmSplashImg = new Image();
+        warmSplashImg.src = lpPrefix + 'linepay-splash.webp?v=26.37';
+      } catch (e) {}
       window.location.href = validatedPayUrl;
       return;
     }
@@ -6415,13 +6420,124 @@ async function approveOnlinePaymentModal(storeId, amount, orderId = '') {
   }
 }
 
-// 一-1 & 三-1：跨瀏覽器安全回調（Safari → LINE App 內建瀏覽器零依賴 localStorage，直接透過 URL transactionId + orderId 向後端核實並轉正訂單！）
+function ensureLinePayVerifySplashOverlay() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let el = document.getElementById('lpConfirmSplashOverlay');
+  if (!el) {
+    const lpPrefix = (window.MEALFLOW_FORCED_ROUTE === 'order' || /\/order(\/|$)/.test(window.location.pathname)) ? '../' : './';
+    document.body.insertAdjacentHTML('afterbegin', `
+      <div id="lpConfirmSplashOverlay" class="mf-lp-splash" role="dialog" aria-modal="true" aria-live="polite">
+        <div class="mf-lp-splash-inner">
+          <div class="mf-lp-stage" aria-hidden="true">
+            <img id="lpSplashAnimImg" class="mf-lp-anim-img" src="${lpPrefix}linepay-splash.webp?v=26.37" alt="MealFlow" width="540" height="302" decoding="async">
+            <div class="mf-lp-error-brand">
+              <img src="${lpPrefix}logo-icon.jpg" alt="MealFlow" class="mf-lp-official-icon">
+              <img src="${lpPrefix}logo-text.png" alt="MealFlow" class="mf-lp-official-wordmark">
+            </div>
+            <div class="mf-lp-success-panel" id="lpSplashSuccessBadge">
+              <div class="mf-lp-success-badge">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <img src="${lpPrefix}logo-text.png" alt="MealFlow" class="mf-lp-official-wordmark">
+            </div>
+          </div>
+
+          <div class="mf-lp-status-card" id="lpSplashStatusCard">
+            <div class="mf-lp-status-title" id="lpSplashTitle">${escapeHtml(t('正在確認 LINE Pay 付款', 'Confirming LINE Pay Payment', 'LINE Pay 決済を確認中', 'LINE Pay 결제 확인 중'))}</div>
+            <div class="mf-lp-status-sub" id="lpSplashSub">${escapeHtml(t('已收到付款授權，正在為您配發專屬取餐號...', 'Authorization received — assigning your pickup number...', '決済認証を確認済み、受取番号を発行しています…', '결제 승인 완료 — 픽업 번호를 발급하고 있습니다...'))}</div>
+            <div class="mf-lp-flow-track" id="lpSplashProgressTrack"><div class="mf-lp-flow-bar"></div></div>
+            <div class="mf-lp-steps" id="lpSplashSteps">
+              <div class="mf-lp-step done"><span class="mf-lp-step-dot"></span><span>${escapeHtml(t('LINE Pay 扣款授權完成', 'LINE Pay authorized'))}</span></div>
+              <div class="mf-lp-step active" id="lpSplashStep2"><span class="mf-lp-step-dot"></span><span>${escapeHtml(t('雲端核對款項並產生單號', 'Verifying & assigning pickup #'))}</span></div>
+              <div class="mf-lp-step" id="lpSplashStep3"><span class="mf-lp-step-dot"></span><span>${escapeHtml(t('自動開啟電子取餐憑證', 'Opening digital pickup ticket'))}</span></div>
+            </div>
+            <div class="mf-lp-error-actions" id="lpSplashErrorActions" style="display:none;">
+              <button type="button" class="btn-tip-action" data-no-spinner="1" onclick="retryLinePayCallbackVerification()">${escapeHtml(t('重新確認付款狀態', 'Retry Verification'))}</button>
+              <button type="button" class="btn-outline" data-no-spinner="1" onclick="dismissLinePayVerifyOverlay()">${escapeHtml(t('返回點餐頁', 'Back to Menu'))}</button>
+            </div>
+          </div>
+          <div class="mf-lp-footnote" id="lpSplashFootnote">${escapeHtml(t('請勿關閉或重新整理此頁面，約 1–3 秒自動完成', 'Please keep this page open — completes in 1–3 seconds'))}</div>
+        </div>
+      </div>
+    `);
+    el = document.getElementById('lpConfirmSplashOverlay');
+  }
+  return el;
+}
+
+function showLinePayVerifyOverlay(mode = 'loading', opts = {}) {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.classList.add('mf-lp-verifying');
+  }
+  const el = ensureLinePayVerifySplashOverlay();
+  if (!el) return;
+  el.classList.remove('is-leaving', 'is-success', 'is-error');
+  el.classList.add('is-active');
+
+  const titleEl = document.getElementById('lpSplashTitle');
+  const subEl = document.getElementById('lpSplashSub');
+  const trackEl = document.getElementById('lpSplashProgressTrack');
+  const step2El = document.getElementById('lpSplashStep2');
+  const step3El = document.getElementById('lpSplashStep3');
+  const errActionsEl = document.getElementById('lpSplashErrorActions');
+  const footEl = document.getElementById('lpSplashFootnote');
+
+  if (mode === 'success') {
+    el.classList.add('is-success');
+    if (titleEl) titleEl.innerText = opts.pickupNumber
+      ? t(`付款完成！取餐號 #${opts.pickupNumber}`, `Paid! Pickup #${opts.pickupNumber}`, `決済完了！番号 #${opts.pickupNumber}`, `결제 완료! 픽업번호 #${opts.pickupNumber}`)
+      : t('付款完成！', 'Payment Confirmed!');
+    if (subEl) subEl.innerText = t('已為您完成送單，即將顯示電子取餐憑證...', 'Order sent to kitchen — opening your digital ticket...');
+    if (trackEl) trackEl.style.display = 'none';
+    if (step2El) { step2El.classList.remove('active'); step2El.classList.add('done'); }
+    if (step3El) { step3El.classList.add('done'); }
+    if (errActionsEl) errActionsEl.style.display = 'none';
+    if (footEl) footEl.style.display = 'none';
+  } else if (mode === 'error') {
+    el.classList.add('is-error');
+    if (titleEl) titleEl.innerText = t('付款確認尚未完成', 'Payment Confirmation Interrupted');
+    if (subEl) subEl.innerText = String(opts.message || t('請點擊下方按鈕重新核實款項並取得取餐號', 'Tap below to retry verifying your payment.'));
+    if (trackEl) trackEl.style.display = 'none';
+    if (errActionsEl) errActionsEl.style.display = 'flex';
+    if (footEl) footEl.style.display = 'none';
+  } else {
+    if (titleEl) titleEl.innerText = t('正在確認 LINE Pay 付款', 'Confirming LINE Pay Payment', 'LINE Pay 決済を確認中', 'LINE Pay 결제 확인 중');
+    if (subEl) subEl.innerText = t('已收到付款授權，正在為您配發專屬取餐號...', 'Authorization received — assigning your pickup number...', '決済認証を確認済み、受取番号を発行しています…', '결제 승인 완료 — 픽업 번호를 발급하고 있습니다...');
+    if (trackEl) trackEl.style.display = '';
+    if (step2El) { step2El.classList.remove('done'); step2El.classList.add('active'); }
+    if (step3El) { step3El.classList.remove('done', 'active'); }
+    if (errActionsEl) errActionsEl.style.display = 'none';
+    if (footEl) footEl.style.display = '';
+  }
+}
+
+function dismissLinePayVerifyOverlay() {
+  const el = document.getElementById('lpConfirmSplashOverlay');
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.classList.remove('mf-lp-verifying');
+  }
+  if (!el) return;
+  el.classList.add('is-leaving');
+  setTimeout(() => {
+    el.classList.remove('is-active', 'is-leaving', 'is-success', 'is-error');
+  }, 260);
+}
+
+function retryLinePayCallbackVerification() {
+  showLinePayVerifyOverlay('loading');
+  checkLinePayCallbackOnLoad();
+}
+
+// 一-1 & 三-1：跨瀏覽器安全回調（Safari → LINE App 內建瀏覽器零依賴 localStorage，搭配專屬 MealFlow 品牌等待動畫，絕不露出點餐頁！）
 async function checkLinePayCallbackOnLoad() {
   try {
     const params = new URLSearchParams(window.location.search);
     const isLpCallback = params.get('lpCallback') === '1';
     const isLpCancel = params.get('lpCancel') === '1';
-    if (!isLpCallback && !isLpCancel) return;
+    if (!isLpCallback && !isLpCancel) {
+      dismissLinePayVerifyOverlay();
+      return;
+    }
 
     const txId = String(params.get('transactionId') || '').trim();
     const urlOrderId = String(params.get('orderId') || '').trim();
@@ -6435,11 +6551,14 @@ async function checkLinePayCallbackOnLoad() {
     };
 
     if (isLpCancel) {
+      dismissLinePayVerifyOverlay();
       cleanLpCallbackParamsFromUrl();
       try { localStorage.removeItem(PENDING_LINEPAY_STORAGE_KEY); } catch (e) {}
       showToast(t('您已取消 LINE Pay 付款，購物車餐點已為您保留', 'LINE Pay cancelled. Your cart has been preserved.', 'LINE Pay決済をキャンセルしました。カートは保持されています。', 'LINE Pay 결제가 취소되었습니다. 장바구니가 유지됩니다.'));
       return;
     }
+
+    showLinePayVerifyOverlay('loading');
 
     let pendingPack = null;
     try {
@@ -6450,11 +6569,11 @@ async function checkLinePayCallbackOnLoad() {
     const resolvedStoreId = urlStoreId || (pendingPack && pendingPack.storeId) || '';
     const resolvedOrderId = urlOrderId || (pendingPack && pendingPack.orderId) || '';
     if (!txId || (!resolvedOrderId && !pendingPack)) {
-      showToast(t('找不到對應的待付款 LINE Pay 交易紀錄，請重新結帳', 'Pending LINE Pay checkout record not found.', 'LINE Pay取引記録が見つかりません。再度お試しください。', '대기 중인 LINE Pay 결제 기록을 찾을 수 없습니다.'));
+      showLinePayVerifyOverlay('error', {
+        message: t('找不到對應的待付款 LINE Pay 交易紀錄，請返回點餐頁重新結帳', 'Pending LINE Pay checkout record not found.')
+      });
       return;
     }
-
-    showToast(t('正在向 LINE Pay 官方請款核實 (Confirm)...', 'Confirming LINE Pay settlement...', 'LINE Pay決済を確認中...', 'LINE Pay 결제 승인 확인 중...'));
 
     const confRes = await fetch(GAS_URL, {
       method: 'POST',
@@ -6526,13 +6645,21 @@ async function checkLinePayCallbackOnLoad() {
         finalizeGroupOrderAfterCheckout(authOrder);
       }
       saveStudentCartDraft();
+      // 先在背後把畫面切換至「電子取餐憑證（單號頁）」，再播放完成打勾並淡出等待畫面，全程零露出點餐頁！
       navigateToOrderTicket(authOrder.orderId);
-      showToast(`${t(`LINE Pay 付款成功！單號 #${authOrder.pickupNumber}`, `LINE Pay settled! Pickup #${authOrder.pickupNumber}`, `LINE Pay決済完了！番号 #${authOrder.pickupNumber}`, `LINE Pay 결제 완료! 픽업번호 #${authOrder.pickupNumber}`)}`);
+      showLinePayVerifyOverlay('success', { pickupNumber: authOrder.pickupNumber });
+      setTimeout(() => {
+        dismissLinePayVerifyOverlay();
+        showToast(`${t(`LINE Pay 付款成功！單號 #${authOrder.pickupNumber}`, `LINE Pay settled! Pickup #${authOrder.pickupNumber}`, `LINE Pay決済完了！番号 #${authOrder.pickupNumber}`, `LINE Pay 결제 완료! 픽업번호 #${authOrder.pickupNumber}`)}`);
+      }, 680);
+    } else {
+      throw new Error('款項核實回應不完整，請點擊重試或洽櫃檯查詢');
     }
   } catch (err) {
-    // 失敗時保留網址上的 lpCallback / transactionId / orderId，讓顧客重新整理即可重試補單
-    state.checkoutErrorBannerMsg = `${t('LINE Pay 回調核實異常（請重新整理頁面自動重試補單）', 'LINE Pay confirmation error (refresh to retry)')}：${translateServerError(err.message || err)}`;
-    showToast(state.checkoutErrorBannerMsg);
+    // 失敗時保留網址上的 lpCallback / transactionId / orderId，並直接於等待頁提供一鍵重試
+    const errText = translateServerError(err.message || err);
+    state.checkoutErrorBannerMsg = `${t('LINE Pay 回調核實異常', 'LINE Pay confirmation error')}：${errText}`;
+    showLinePayVerifyOverlay('error', { message: errText });
   }
 }
 
@@ -9071,25 +9198,112 @@ function quickReorderPastOrderInStore(orderId) {
   showToast(t(`⚡ 已 1 秒加回上次的 ${addedCount} 項餐點（含原規格）！`, `Re-added ${addedCount} item(s) with options!`));
 }
 
+const __mfOrderFeedbackDraftMap = {};
+
 function getSavedOrderFeedback(orderId) {
   try {
     const map = JSON.parse(localStorage.getItem(ORDER_FEEDBACK_STORAGE_KEY) || '{}');
-    return map[orderId] || '';
+    const raw = map[orderId];
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      return { mood: raw, tags: [], comment: '', submittedAt: 0 };
+    }
+    if (raw && typeof raw === 'object' && raw.mood) {
+      return {
+        mood: String(raw.mood),
+        tags: Array.isArray(raw.tags) ? raw.tags : [],
+        comment: String(raw.comment || ''),
+        submittedAt: Number(raw.submittedAt) || 0
+      };
+    }
+    return null;
   } catch (e) {
-    return '';
+    return null;
   }
 }
 
-function submitQuickOrderFeedback(orderId, mood) {
+function selectOrderFeedbackMood(orderId, mood) {
   if (!orderId || !mood) return;
+  if (getSavedOrderFeedback(orderId)) return; // 已送出即鎖定，不允許重複評價
+  const prev = __mfOrderFeedbackDraftMap[orderId] || { mood: '', tags: [], comment: '' };
+  const changedMood = prev.mood !== mood;
+  const curInputVal = document.getElementById('orderFeedbackCommentInput')?.value;
+  __mfOrderFeedbackDraftMap[orderId] = {
+    mood,
+    tags: changedMood ? [] : (prev.tags || []),
+    comment: curInputVal !== undefined ? curInputVal : (prev.comment || '')
+  };
+  if (state.routeMode === 'ticket') renderSingleTicketView();
+}
+
+function toggleOrderFeedbackTag(orderId, tagLabel) {
+  if (!orderId || !tagLabel) return;
+  if (getSavedOrderFeedback(orderId)) return;
+  const draft = __mfOrderFeedbackDraftMap[orderId];
+  if (!draft) return;
+  const curInputVal = document.getElementById('orderFeedbackCommentInput')?.value;
+  if (curInputVal !== undefined) draft.comment = curInputVal;
+  const idx = draft.tags.indexOf(tagLabel);
+  if (idx >= 0) draft.tags.splice(idx, 1);
+  else if (draft.tags.length < 5) draft.tags.push(tagLabel);
+  if (state.routeMode === 'ticket') renderSingleTicketView();
+}
+
+function submitQuickOrderFeedback(orderId, mood, extraOpts = null) {
+  if (!orderId) return;
+  if (getSavedOrderFeedback(orderId)) {
+    showToast(t('您已完成此筆訂單的回饋，感謝您的支持！', 'You have already submitted feedback for this order.'));
+    return;
+  }
+  const draft = __mfOrderFeedbackDraftMap[orderId] || {};
+  const finalMood = String(mood || draft.mood || '').trim().toUpperCase();
+  if (!['GREAT', 'OK', 'IMPROVE'].includes(finalMood)) {
+    showToast(t('請先選擇評分項目', 'Please select a rating first'));
+    return;
+  }
+  const domComment = document.getElementById('orderFeedbackCommentInput')?.value;
+  const comment = String(
+    (extraOpts && extraOpts.comment !== undefined)
+      ? extraOpts.comment
+      : (domComment !== undefined ? domComment : (draft.comment || ''))
+  ).trim().slice(0, 240);
+  const tags = Array.isArray(extraOpts && extraOpts.tags)
+    ? extraOpts.tags.slice(0, 5)
+    : (Array.isArray(draft.tags) ? draft.tags.slice(0, 5) : []);
+
+  if (finalMood === 'IMPROVE' && tags.length === 0 && comment.length < 2) {
+    showToast(t('請至少點選一項可改進的原因，或輸入簡短建議再送出！', 'Please pick an issue or write a brief suggestion before submitting.'));
+    document.getElementById('orderFeedbackCommentInput')?.focus();
+    return;
+  }
+
+  const record = { mood: finalMood, tags, comment, submittedAt: Date.now() };
   try {
     const map = JSON.parse(localStorage.getItem(ORDER_FEEDBACK_STORAGE_KEY) || '{}');
-    map[orderId] = mood;
+    map[orderId] = record;
     localStorage.setItem(ORDER_FEEDBACK_STORAGE_KEY, JSON.stringify(map));
   } catch (e) {}
-  showToast(mood === 'GREAT'
-    ? t('感謝你的五星好評！老闆收到超開心 🎉', 'Thanks for the love!')
-    : (mood === 'OK' ? t('感謝回饋，我們會越做越好 👍', 'Thanks for your feedback!') : t('已收到你的寶貴建議，下次會改進！', 'Feedback noted!')));
+  delete __mfOrderFeedbackDraftMap[orderId];
+
+  // 非同步同步回雲端訂單紀錄，讓店家真的能看到顧客寶貴建議（不阻塞畫面）
+  try {
+    fetch(GAS_URL, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'submitOrderFeedback',
+        orderId,
+        mood: finalMood,
+        tags,
+        comment
+      })
+    }).catch(() => {});
+  } catch (e) {}
+
+  showToast(finalMood === 'GREAT'
+    ? t('感謝你的好評回饋！老闆收到一定超開心', 'Thanks for your feedback!')
+    : (finalMood === 'OK' ? t('感謝你的回饋，我們會持續精進！', 'Thanks for your feedback!') : t('已收到你的改進建議，我們會立即檢討改善！', 'Thank you — your suggestion has been recorded!')));
   if (state.routeMode === 'ticket') renderSingleTicketView();
 }
 
@@ -11084,14 +11298,64 @@ function renderSingleTicketView() {
 
       ${isCompleted ? (function () {
         const fb = getSavedOrderFeedback(o.orderId);
+        const moodLabels = {
+          GREAT: t('超好吃', 'Loved it'),
+          OK: t('還不錯', 'Good'),
+          IMPROVE: t('可改進', 'Could improve')
+        };
+        if (fb) {
+          return `
+            <div class="ticket-feedback-card is-submitted">
+              <div class="ticket-fb-done-head">
+                <span class="ticket-fb-done-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                <strong>${t('感謝您的寶貴回饋！', 'Thank you for your feedback!')}</strong>
+              </div>
+              <div class="ticket-fb-done-summary">
+                <span class="ticket-fb-done-mood">${t('已送出評價：', 'Submitted: ')}${escapeHtml(moodLabels[fb.mood] || fb.mood)}</span>
+                ${fb.tags && fb.tags.length > 0 ? `<div class="ticket-fb-done-tags">${fb.tags.map(tg => `<span>${escapeHtml(tg)}</span>`).join('')}</div>` : ''}
+                ${fb.comment ? `<div class="ticket-fb-done-comment">「${escapeHtml(fb.comment)}」</div>` : ''}
+              </div>
+            </div>
+          `;
+        }
+        const draft = __mfOrderFeedbackDraftMap[o.orderId] || { mood: '', tags: [], comment: '' };
+        const selMood = draft.mood || '';
+        const tagCatalog = selMood === 'IMPROVE'
+          ? [
+              t('出餐偏慢', 'Slow prep'),
+              t('份量偏少', 'Small portion'),
+              t('口味偏鹹／偏淡', 'Seasoning off'),
+              t('餐點不夠熱', 'Not hot enough'),
+              t('包裝或配件問題', 'Packaging issue')
+            ]
+          : [
+              t('味道超讚', 'Great taste'),
+              t('出餐很快', 'Fast prep'),
+              t('份量很足', 'Generous portion'),
+              t('包裝細心', 'Neat packaging')
+            ];
         return `
           <div class="ticket-feedback-card">
-            <div style="font-size:0.82rem; font-weight:900; color:#0F172A; margin-bottom:7px;">${fb ? t('感謝你的餐點回饋！', 'Thanks for rating this meal!') : t('這餐吃得還滿意嗎？（1 秒快速回饋）', 'How was your meal? (1-tap feedback)')}</div>
+            <div style="font-size:0.84rem; font-weight:900; color:#0F172A; margin-bottom:8px;">${t('這餐吃得還滿意嗎？', 'How was your meal?')}</div>
             <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="ticket-fb-btn ${fb === 'GREAT' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'GREAT')">😋 ${t('超好吃', 'Loved it')}</button>
-              <button type="button" class="ticket-fb-btn ${fb === 'OK' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'OK')">👍 ${t('還不錯', 'Good')}</button>
-              <button type="button" class="ticket-fb-btn ${fb === 'IMPROVE' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'IMPROVE')">💬 ${t('可改進', 'Could improve')}</button>
+              <button type="button" class="ticket-fb-btn ${selMood === 'GREAT' ? 'active' : ''}" data-no-spinner="1" onclick="selectOrderFeedbackMood(${escapeJsAttr(o.orderId)}, 'GREAT')">${t('超好吃', 'Loved it')}</button>
+              <button type="button" class="ticket-fb-btn ${selMood === 'OK' ? 'active' : ''}" data-no-spinner="1" onclick="selectOrderFeedbackMood(${escapeJsAttr(o.orderId)}, 'OK')">${t('還不錯', 'Good')}</button>
+              <button type="button" class="ticket-fb-btn ${selMood === 'IMPROVE' ? 'active improve' : ''}" data-no-spinner="1" onclick="selectOrderFeedbackMood(${escapeJsAttr(o.orderId)}, 'IMPROVE')">${t('可改進', 'Could improve')}</button>
             </div>
+            ${selMood ? `
+              <div class="ticket-fb-step2">
+                <div class="ticket-fb-step2-label">${selMood === 'IMPROVE' ? t('請點選想反映的項目或直接寫下建議：', 'Select what could be better or write a note:') : t('覺得哪裡最棒？（選填）', 'What did you enjoy most? (Optional)')}</div>
+                <div class="ticket-fb-chips">
+                  ${tagCatalog.map(tg => `
+                    <button type="button" class="ticket-fb-chip ${draft.tags.includes(tg) ? 'selected' : ''}" data-no-spinner="1" onclick="toggleOrderFeedbackTag(${escapeJsAttr(o.orderId)}, ${escapeJsAttr(tg)})">${escapeHtml(tg)}</button>
+                  `).join('')}
+                </div>
+                <textarea id="orderFeedbackCommentInput" class="ticket-fb-textarea" rows="2" maxlength="240" placeholder="${escapeHtml(selMood === 'IMPROVE' ? t('請告訴我們哪裡可以改進，老闆會看到並優化...', 'Tell us what we can improve...') : t('想給店家的一句話（選填）...', 'Leave a note for the store (optional)...'))}">${escapeHtml(draft.comment || '')}</textarea>
+                <button type="button" class="ticket-fb-submit-btn" data-no-spinner="1" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, ${escapeJsAttr(selMood)})">
+                  ${selMood === 'IMPROVE' ? t('送出改進建議', 'Submit Suggestion') : t('送出回饋', 'Submit Feedback')}
+                </button>
+              </div>
+            ` : ''}
           </div>
         `;
       })() : ''}

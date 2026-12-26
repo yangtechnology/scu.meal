@@ -27,12 +27,55 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=26.35">
+  <link rel="stylesheet" href="../styles.css?v=26.37">
   <script>
     window.MEALFLOW_FORCED_ROUTE = 'order';
+    if (/[?&]lpCallback=1(&|$)/.test(window.location.search)) {
+      document.documentElement.classList.add('mf-lp-verifying');
+      try {
+        var lpPreload = document.createElement('link');
+        lpPreload.rel = 'preload';
+        lpPreload.as = 'image';
+        lpPreload.href = '../linepay-splash.webp?v=26.37';
+        document.head.appendChild(lpPreload);
+      } catch (e) {}
+    }
   </script>
+  <style>html.mf-lp-verifying body > *:not(#lpConfirmSplashOverlay){visibility:hidden !important;}</style>
 </head>
 <body>
+  <div id="lpConfirmSplashOverlay" class="mf-lp-splash" role="dialog" aria-modal="true" aria-live="polite">
+    <div class="mf-lp-splash-inner">
+      <div class="mf-lp-stage" aria-hidden="true">
+        <img id="lpSplashAnimImg" class="mf-lp-anim-img" src="../linepay-splash.webp?v=26.37" alt="MealFlow" width="540" height="302" loading="lazy" decoding="async">
+        <div class="mf-lp-error-brand">
+          <img src="../logo-icon.jpg" alt="MealFlow" class="mf-lp-official-icon">
+          <img src="../logo-text.png" alt="MealFlow" class="mf-lp-official-wordmark">
+        </div>
+        <div class="mf-lp-success-panel" id="lpSplashSuccessBadge">
+          <div class="mf-lp-success-badge">
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <img src="../logo-text.png" alt="MealFlow" class="mf-lp-official-wordmark">
+        </div>
+      </div>
+      <div class="mf-lp-status-card" id="lpSplashStatusCard">
+        <div class="mf-lp-status-title" id="lpSplashTitle">正在確認 LINE Pay 付款</div>
+        <div class="mf-lp-status-sub" id="lpSplashSub">已收到付款授權，正在為您配發專屬取餐號...</div>
+        <div class="mf-lp-flow-track" id="lpSplashProgressTrack"><div class="mf-lp-flow-bar"></div></div>
+        <div class="mf-lp-steps" id="lpSplashSteps">
+          <div class="mf-lp-step done"><span class="mf-lp-step-dot"></span><span>LINE Pay 扣款授權完成</span></div>
+          <div class="mf-lp-step active" id="lpSplashStep2"><span class="mf-lp-step-dot"></span><span>雲端核對款項並產生單號</span></div>
+          <div class="mf-lp-step" id="lpSplashStep3"><span class="mf-lp-step-dot"></span><span>自動開啟電子取餐憑證</span></div>
+        </div>
+        <div class="mf-lp-error-actions" id="lpSplashErrorActions" style="display:none;">
+          <button type="button" class="btn-tip-action" data-no-spinner="1" onclick="retryLinePayCallbackVerification()">重新確認付款狀態</button>
+          <button type="button" class="btn-outline" data-no-spinner="1" onclick="dismissLinePayVerifyOverlay()">返回點餐頁</button>
+        </div>
+      </div>
+      <div class="mf-lp-footnote" id="lpSplashFootnote">請勿關閉或重新整理此頁面，約 1–3 秒自動完成</div>
+    </div>
+  </div>
   <!-- 頂部導覽列 -->
   <header class="app-header">
     <div class="header-inner">
@@ -156,9 +199,9 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-  <script src="../realtime-config.js?v=26.35"></script>
-  <script src="../icons.js?v=26.35"></script>
-  <script src="../i18n.js?v=26.35"></script>
-  <script src="../app.js?v=26.35"></script>
+  <script src="../realtime-config.js?v=26.37"></script>
+  <script src="../icons.js?v=26.37"></script>
+  <script src="../i18n.js?v=26.37"></script>
+  <script src="../app.js?v=26.37"></script>
 </body>
 </html>
