@@ -1555,24 +1555,398 @@ function matchExtraLocaleDynamicPattern(zhStr, lang) {
   return null;
 }
 
+// ==================== 統一 8 語系擴充字典（揪團訂 v4、增收導購、下課取餐、小咪、外語備註翻譯） ====================
+// 每則詞條均含 en / ja / ko / fr / ms / vi / id，t() 與 translateSystemText() 共用單一真相來源
+const MEALFLOW_8LANG_PHRASES = {
+  // --- 小咪 (Mimi) 品牌管家 ---
+  '問問小咪': { en: 'Ask Mimi', ja: 'ミミに聞く', ko: '미미에게 묻기', fr: 'Demander à Mimi', ms: 'Tanya Mimi', vi: 'Hỏi Mimi', id: 'Tanya Mimi' },
+  '小咪': { en: 'Mimi', ja: 'ミミ', ko: '미미', fr: 'Mimi', ms: 'Mimi', vi: 'Mimi', id: 'Mimi' },
+  '小咪選餐助手': { en: 'Mimi Meal Buddy', ja: 'ミミおすすめ案内', ko: '미미 메뉴 도우미', fr: 'Mimi Conseillère', ms: 'Mimi Pembantu Menu', vi: 'Mimi Trợ lý chọn món', id: 'Mimi Asisten Menu' },
+  '小咪選餐小管家': { en: 'Mimi Meal Buddy', ja: 'ミミおすすめ案内', ko: '미미 메뉴 도우미', fr: 'Mimi Conseillère', ms: 'Mimi Pembantu Menu', vi: 'Mimi Trợ lý chọn món', id: 'Mimi Asisten Menu' },
+  'MealFlow 小咪・你的選餐小管家': { en: 'MealFlow Mimi · Your Meal Buddy', ja: 'MealFlow ミミ・おすすめ案内係', ko: 'MealFlow 미미 · 메뉴 추천 도우미', fr: 'MealFlow Mimi · Conseillère repas', ms: 'MealFlow Mimi · Pembantu Menu', vi: 'MealFlow Mimi · Trợ lý chọn món', id: 'MealFlow Mimi · Asisten Menu' },
+  '依即時排隊狀況幫你快速選餐': { en: 'Let Mimi pick the best & fastest meal for you', ja: 'リアルタイムの待ち時間でミミが最適メニューを提案', ko: '실시간 대기 현황으로 미미가 빠르게 메뉴를 추천해드려요', fr: 'Mimi choisit le plat le plus rapide pour vous', ms: 'Mimi bantu pilih makanan terpantas untuk anda', vi: 'Mimi chọn món ngon và nhanh nhất theo hàng chờ', id: 'Mimi pilihkan menu terenak & tercepat untukmu' },
+  '小咪推薦加點': { en: "Mimi's Picks", ja: 'ミミのおすすめ追加', ko: '미미 추천 추가', fr: 'Suggestions de Mimi', ms: 'Cadangan Mimi', vi: 'Gợi ý từ Mimi', id: 'Rekomendasi Mimi' },
+  '小咪預估依據': { en: 'Mimi Wait Basis', ja: 'ミミ予測根拠', ko: '미미 예측 근거', fr: 'Estimation Mimi', ms: 'Asas Anggaran Mimi', vi: 'Căn cứ dự đoán Mimi', id: 'Dasar Estimasi Mimi' },
+  '動態候餐時間・小咪預估依據': { en: "Live Wait Time · Mimi's Estimate", ja: '待ち時間・ミミの予測根拠', ko: '실시간 대기 시간 · 미미 예측 근거', fr: 'Temps d’attente · Estimation de Mimi', ms: 'Masa Menunggu · Anggaran Mimi', vi: 'Thời gian chờ · Dự đoán của Mimi', id: 'Waktu Tunggu · Estimasi Mimi' },
+  '小咪智慧備料預測': { en: 'Mimi Prep Forecast', ja: 'ミミ仕込み予測', ko: '미미 스마트 준비 예측', fr: 'Prévision prép. Mimi', ms: 'Ramalan Sediaan Mimi', vi: 'Dự báo chuẩn bị Mimi', id: 'Prediksi Persiapan Mimi' },
+  '小咪已自動將備註翻譯為中文給廚房': { en: 'Mimi auto-translated your note to Chinese for the kitchen', ja: 'ミミがメモを厨房向けの中国語に自動翻訳しました', ko: '미미가 메모를 주방용 중국어로 자동 번역했어요', fr: 'Mimi a traduit votre note en chinois pour la cuisine', ms: 'Mimi menterjemah nota anda ke Bahasa Cina untuk dapur', vi: 'Mimi đã tự động dịch ghi chú sang tiếng Trung cho bếp', id: 'Mimi otomatis menerjemahkan catatanmu ke Mandarin untuk dapur' },
+  '可用任何語言輸入備註，送出後小咪會自動翻譯成中文給廚房！': { en: 'Type in any language — Mimi auto-translates it to Chinese for the kitchen!', ja: '日本語で入力OK！送信後にミミが厨房向けの中国語へ自動翻訳します', ko: '한국어로 입력해도 돼요! 주문 시 미미가 주방용 중국어로 자동 번역합니다', fr: 'Écrivez dans votre langue : Mimi traduira automatiquement en chinois pour la cuisine !', ms: 'Tulis dalam mana-mana bahasa — Mimi akan terjemah automatik ke Bahasa Cina untuk dapur!', vi: 'Nhập bằng tiếng Việt thoải mái — Mimi sẽ tự dịch sang tiếng Trung cho bếp!', id: 'Tulis dalam bahasa apa saja — Mimi akan otomatis menerjemahkan ke Mandarin untuk dapur!' },
+  '10分鐘內快取': { en: 'Ready in 10 min', ja: '10分以内で受取', ko: '10분 이내 픽업', fr: 'Prêt en 10 min', ms: 'Siap dlm 10 min', vi: 'Nhận trong 10 phút', id: 'Siap dlm 10 mnt' },
+  '100元內超值': { en: 'Under NT$100', ja: 'NT$100以内', ko: 'NT$100 이하', fr: 'Moins de NT$100', ms: 'Bawah NT$100', vi: 'Dưới NT$100', id: 'Di bawah NT$100' },
+  '高蛋白大份量': { en: 'High Protein', ja: '高タンパク大盛', ko: '고단백 푸짐하게', fr: 'Riche en protéines', ms: 'Tinggi Protein', vi: 'Nhiều đạm no lâu', id: 'Tinggi Protein' },
+  '辣味免排隊': { en: 'Spicy & Fast', ja: 'ピリ辛・待ちなし', ko: '매콤 & 빠른 픽업', fr: 'Épicé & Rapide', ms: 'Pedas & Cepat', vi: 'Cay & Không chờ', id: 'Pedas & Cepat' },
+  '輸入想吃的口味、預算或「哪家最快？」...': { en: 'Ask Mimi for flavors, budget, or fastest pickup...', ja: '食べたい味や予算、「どこが一番早い？」など聞いてね…', ko: '원하는 맛, 예산, 가장 빠른 매장 등을 물어보세요...', fr: 'Demandez à Mimi un goût, un budget ou le plus rapide...', ms: 'Tanya Mimi tentang rasa, bajet atau paling cepat...', vi: 'Hỏi Mimi về khẩu vị, ngân sách hoặc quán nhanh nhất...', id: 'Tanya Mimi soal rasa, budget, atau paling cepat...' },
+  '發送': { en: 'Send', ja: '送信', ko: '전송', fr: 'Envoyer', ms: 'Hantar', vi: 'Gửi', id: 'Kirim' },
+
+  // --- Plan A + B：增收導購、下課取餐、熱銷徽章、完餐回饋 ---
+  '最多人加': { en: 'Popular Add-on', ja: '人気追加', ko: '인기 추가', fr: 'Très ajouté', ms: 'Paling ditambah', vi: 'Hay thêm nhất', id: 'Sering ditambah' },
+  '最多人點': { en: 'Most Picked', ja: '一番人気', ko: '가장 인기', fr: 'Très choisi', ms: 'Paling dipilih', vi: 'Chọn nhiều nhất', id: 'Paling dipilih' },
+  '本週熱銷': { en: 'Hot This Week', ja: '今週の人気', ko: '이번 주 인기', fr: 'Tendance', ms: 'Laris Minggu Ini', vi: 'Bán chạy tuần này', id: 'Laris Minggu Ini' },
+  '搭套餐': { en: 'Pair', ja: 'セット追加', ko: '세트 추가', fr: 'Duo', ms: 'Padankan', vi: 'Ghép combo', id: 'Paketkan' },
+  '結帳順手帶 · 人氣小點／飲品': { en: 'Quick Checkout Add-ons', ja: 'お会計ついでに人気の一品', ko: '결제 전 인기 곁들임 추가', fr: 'Petits extras avant paiement', ms: 'Tambahan Pantas Sebelum Bayar', vi: 'Thêm nhanh món phụ & đồ uống', id: 'Tambah Cepat Camilan / Minuman' },
+  '點一下直接加購': { en: '1-tap add', ja: 'ワンタップ追加', ko: '원탭 추가', fr: 'Ajout 1 clic', ms: 'Tambah 1 ketik', vi: 'Chạm 1 lần thêm', id: 'Tambah 1 ketuk' },
+  '帶走': { en: 'Add', ja: '追加', ko: '담기', fr: 'Ajouter', ms: 'Tambah', vi: 'Thêm', id: 'Tambah' },
+  '下課準時拿': { en: 'Class-Break Pickup', ja: '休み時間ピッタリ受取', ko: '쉬는 시간 딱 맞춰 픽업', fr: 'Retrait intercours', ms: 'Ambil Waktu Rehat', vi: 'Nhận đúng giờ tan học', id: 'Ambil Pas Jam Istirahat' },
+  '再點一次': { en: 'Order Again', ja: 'もう一度注文', ko: '다시 주문', fr: 'Recommander', ms: 'Pesan Lagi', vi: 'Đặt lại nhanh', id: 'Pesan Lagi' },
+  '大家都在點的人氣餐點：': { en: 'Popular picks instead:', ja: '代わりに人気のメニュー：', ko: '대신 인기 메뉴는 어떠세요:', fr: 'Plats populaires à la place :', ms: 'Pilihan popular lain:', vi: 'Món bán chạy gợi ý:', id: 'Pilihan populer lainnya:' },
+  '等餐不想一直盯螢幕？': { en: 'Skip watching the screen!', ja: '画面を見続けなくてOK！', ko: '화면을 계속 보지 않아도 돼요!', fr: 'Ne restez pas collé à l’écran !', ms: 'Tak perlu tunggu depan skrin!', vi: 'Không cần nhìn màn hình chờ!', id: 'Tak perlu pantau layar terus!' },
+  '綁定 LINE，餐點做好自動傳訊息通知取餐，還享下次常點快選': { en: 'Bind LINE for automatic pickup alerts & faster reorders', ja: 'LINE連携で完成時に自動通知、次回からリピート注文も簡単', ko: 'LINE 연동 시 조리 완료 자동 알림 및 간편 재주문 제공', fr: 'Liez LINE pour être averti dès que c’est prêt', ms: 'Pautkan LINE untuk notifikasi automatik apabila siap', vi: 'Liên kết LINE để nhận thông báo tự động khi món xong', id: 'Tautkan LINE untuk notifikasi otomatis saat pesanan siap' },
+  '1 秒綁定': { en: 'Bind LINE', ja: 'LINE連携', ko: 'LINE 연동', fr: 'Lier LINE', ms: 'Paut LINE', vi: 'Liên kết', id: 'Tautkan' },
+  '這餐吃得還滿意嗎？（1 秒快速回饋）': { en: 'How was your meal? (1-tap feedback)', ja: 'お味はいかがでしたか？（1タップ評価）', ko: '식사는 만족스러우셨나요? (1초 평가)', fr: 'Comment était votre repas ? (1 clic)', ms: 'Bagaimana hidangan anda? (1 ketik)', vi: 'Bữa ăn thế nào? (Đánh giá 1 chạm)', id: 'Bagaimana makanannya? (1 ketuk)' },
+  '感謝你的餐點回饋！': { en: 'Thanks for rating this meal!', ja: 'ご評価ありがとうございます！', ko: '소중한 평가 감사합니다!', fr: 'Merci pour votre avis !', ms: 'Terima kasih atas maklum balas anda!', vi: 'Cảm ơn đánh giá của bạn!', id: 'Terima kasih atas ulasannya!' },
+  '超好吃': { en: 'Loved it', ja: '最高！', ko: '최고예요', fr: 'Délicieux', ms: 'Sedap gila', vi: 'Rất ngon', id: 'Enak banget' },
+  '還不錯': { en: 'Good', ja: 'おいしい', ko: '좋아요', fr: 'Bien', ms: 'Okay', vi: 'Khá ngon', id: 'Lumayan' },
+  '可改進': { en: 'Could improve', ja: '改善希望', ko: '아쉬워요', fr: 'À améliorer', ms: 'Boleh baik', vi: 'Cần cải thiện', id: 'Bisa ditingkatkan' },
+  '感謝你的五星好評！老闆收到超開心 🎉': { en: 'Thanks for the love!', ja: '高評価ありがとうございます！', ko: '최고의 평가 감사합니다!', fr: 'Merci pour ce super avis !', ms: 'Terima kasih banyak!', vi: 'Cảm ơn đánh giá tuyệt vời của bạn!', id: 'Terima kasih atas bintang limanya!' },
+  '感謝回饋，我們會越做越好 👍': { en: 'Thanks for your feedback!', ja: 'ご意見ありがとうございます！', ko: '소중한 의견 감사합니다!', fr: 'Merci pour votre retour !', ms: 'Terima kasih atas maklum balas!', vi: 'Cảm ơn góp ý của bạn!', id: 'Terima kasih atas masukannya!' },
+  '已收到你的寶貴建議，下次會改進！': { en: 'Feedback noted — we will improve!', ja: '貴重なご意見ありがとうございます。改善に活かします！', ko: '소중한 의견 반영하겠습니다!', fr: 'Merci, nous allons nous améliorer !', ms: 'Cadangan diterima, kami akan perbaiki!', vi: 'Đã ghi nhận góp ý, quán sẽ cải thiện!', id: 'Saran diterima, kami akan perbaiki!' },
+
+  // --- 揪團訂 v4（全 8 國多語） ---
+  '揪團訂': { en: 'Group Order', ja: 'グループ注文', ko: '함께 주문', fr: 'Commande groupée', ms: 'Pesanan Kumpulan', vi: 'Đặt nhóm', id: 'Pesan Bareng' },
+  '揪團中': { en: 'In Group', ja: 'グループ中', ko: '그룹 중', fr: 'En groupe', ms: 'Dalam Kumpulan', vi: 'Đang đặt nhóm', id: 'Dalam Grup' },
+  '揪團一起訂': { en: 'Group Order', ja: 'みんなでグループ注文', ko: '함께 주문하기', fr: 'Commander en groupe', ms: 'Pesan Berkumpulan', vi: 'Đặt nhóm cùng nhau', id: 'Pesan Bareng' },
+  '設好截單日期時間與留言，大家各自點、自動算分帳': { en: 'Set cutoff date & time, order together & split automatically', ja: '締切日時と伝言を設定して、各自注文・自動割り勘', ko: '마감 일시와 공지를 설정하고 각자 주문・자동 정산', fr: 'Fixez la date limite, commandez ensemble et partagez l’addition', ms: 'Tetapkan tarikh tutup, pesan bersama & bahagi bil automatik', vi: 'Đặt hạn chốt đơn, mỗi người tự chọn và tự chia tiền', id: 'Atur batas waktu, pesan bareng & hitung patungan otomatis' },
+  '我要開團': { en: 'Create Group', ja: 'グループ作成', ko: '그룹 만들기', fr: 'Créer un groupe', ms: 'Buat Kumpulan', vi: 'Tạo nhóm', id: 'Buat Grup' },
+  '加入揪團': { en: 'Join Group', ja: 'グループ参加', ko: '그룹 참여', fr: 'Rejoindre', ms: 'Sertai Kumpulan', vi: 'Tham gia nhóm', id: 'Gabung Grup' },
+  '選擇餐廳': { en: 'Store', ja: '店舗を選択', ko: '매장 선택', fr: 'Restaurant', ms: 'Pilih Kedai', vi: 'Chọn quán', id: 'Pilih Toko' },
+  '你的名字（主揪）*': { en: 'Your Name (Host) *', ja: 'あなたの名前（幹事）*', ko: '내 이름 (방장) *', fr: 'Votre nom (Organisateur) *', ms: 'Nama Anda (Ketua) *', vi: 'Tên của bạn (Trưởng nhóm) *', id: 'Namamu (Host) *' },
+  '例：阿明（會印在餐點標籤上）': { en: 'e.g. Alex (printed on food labels)', ja: '例：タロウ（商品ラベルに印刷）', ko: '예: 민수 (음식 라벨에 표시)', fr: 'ex. Alex (imprimé sur l’étiquette)', ms: 'cth. Ali (dicetak pada label)', vi: 'VD: Minh (in trên tem món)', id: 'cth. Budi (dicetak di label)' },
+  '截單日期與時間': { en: 'Order Cutoff', ja: '注文締切日時', ko: '주문 마감 일시', fr: 'Date & heure limite', ms: 'Tarikh & Masa Tutup', vi: 'Ngày giờ chốt đơn', id: 'Tanggal & Jam Tutup' },
+  '由主揪手動收單': { en: 'Manual close by Host', ja: '幹事が手動で締切', ko: '방장이 수동 마감', fr: 'Clôture manuelle', ms: 'Tutup manual oleh ketua', vi: 'Trưởng nhóm tự chốt', id: 'Tutup manual oleh host' },
+  '請選擇晚於現在的時間': { en: 'Pick a future time', ja: '現在より後の日時を選択', ko: '현재 이후 시간을 선택하세요', fr: 'Choisissez une heure future', ms: 'Pilih masa akan datang', vi: 'Chọn thời gian sau hiện tại', id: 'Pilih waktu yang akan datang' },
+  '15 分後': { en: '15m', ja: '15分後', ko: '15분 후', fr: '15 min', ms: '15 min', vi: '15 phút', id: '15 mnt' },
+  '30 分後': { en: '30m', ja: '30分後', ko: '30분 후', fr: '30 min', ms: '30 min', vi: '30 phút', id: '30 mnt' },
+  '1 小時後': { en: '1h', ja: '1時間後', ko: '1시간 후', fr: '1 heure', ms: '1 jam', vi: '1 giờ', id: '1 jam' },
+  '指定日期時間': { en: 'Date & Time', ja: '日時指定', ko: '날짜/시간 지정', fr: 'Date & heure', ms: 'Tarikh & Masa', vi: 'Chọn ngày giờ', id: 'Pilih Tanggal' },
+  '不限時間': { en: 'No Limit', ja: '制限なし', ko: '제한 없음', fr: 'Sans limite', ms: 'Tiada Had', vi: 'Không giới hạn', id: 'Tanpa Batas' },
+  '今天': { en: 'Today', ja: '今日', ko: '오늘', fr: 'Aujourd’hui', ms: 'Hari ini', vi: 'Hôm nay', id: 'Hari ini' },
+  '明天': { en: 'Tomorrow', ja: '明日', ko: '내일', fr: 'Demain', ms: 'Esok', vi: 'Ngày mai', id: 'Besok' },
+  '後天': { en: '+2 Days', ja: '明後日', ko: '모레', fr: 'Après-demain', ms: 'Lusa', vi: 'Ngày kia', id: 'Lusa' },
+  '截單日期（可選未來 14 天）': { en: 'Cutoff Date (up to 14 days)', ja: '締切日（14日先まで）', ko: '마감 날짜 (최대 14일)', fr: 'Date limite (14 j max)', ms: 'Tarikh tutup (14 hari)', vi: 'Ngày chốt (tối đa 14 ngày)', id: 'Tanggal tutup (maks 14 hari)' },
+  '截單時間': { en: 'Cutoff Time', ja: '締切時刻', ko: '마감 시각', fr: 'Heure limite', ms: 'Masa tutup', vi: 'Giờ chốt đơn', id: 'Jam tutup' },
+  '主揪留言 / 給團員的話（選填）': { en: 'Host Announcement (Optional)', ja: '幹事からのメッセージ（任意）', ko: '방장 공지 / 메모 (선택)', fr: 'Message de l’organisateur (Optionnel)', ms: 'Nota Ketua (Pilihan)', vi: 'Lời nhắn trưởng nhóm (Tùy chọn)', id: 'Catatan Host (Opsional)' },
+  '例：先 LINE Pay 轉帳給我、12:15 在教室門口發餐...': { en: 'e.g. Pay via LINE Pay, pickup at 12:15...', ja: '例：LINE Payで送金してね、12:15に教室前で配布…', ko: '예: LINE Pay로 송금해주세요, 12:15 강의실 앞 배부...', fr: 'ex. Payez par LINE Pay, retrait à 12h15...', ms: 'cth. Bayar melalui LINE Pay, ambil jam 12:15...', vi: 'VD: Chuyển khoản LINE Pay trước, 12:15 phát ở cửa lớp...', id: 'cth. Transfer LINE Pay dulu, ambil jam 12:15...' },
+  '先 LINE Pay 轉帳給我': { en: 'Transfer via LINE Pay', ja: '先にLINE Payで送金してね', ko: '먼저 LINE Pay로 송금해주세요', fr: 'Virement LINE Pay', ms: 'Bayar LINE Pay dahulu', vi: 'Chuyển LINE Pay trước', id: 'Transfer LINE Pay dulu' },
+  '取餐時再給現金': { en: 'Cash on pickup', ja: '受取時に現金でOK', ko: '픽업 시 현금 정산', fr: 'Espèces au retrait', ms: 'Tunai semasa ambil', vi: 'Trả tiền mặt khi nhận', id: 'Tunai saat ambil' },
+  '準時收單逾時不候': { en: 'Closes strictly on time', ja: '時間厳守で締め切ります', ko: '정시 마감합니다', fr: 'Clôture stricte à l’heure', ms: 'Tutup tepat pada masanya', vi: 'Chốt đúng giờ', id: 'Tutup tepat waktu' },
+  '進階設定（團名／每人預算／預計取餐時間）': { en: 'More options (title / budget / pickup)', ja: '詳細設定（グループ名・予算・受取予定）', ko: '고급 설정 (그룹명 / 예산 / 예정 픽업)', fr: 'Plus d’options (titre / budget / retrait)', ms: 'Pilihan lanjut (tajuk / bajet / ambil)', vi: 'Cài đặt nâng cao (tên / ngân sách / giờ lấy)', id: 'Pengaturan lanjutan (judul / budget / ambil)' },
+  '收合進階設定（團名／預算／預計取餐日）': { en: 'Hide extra options', ja: '詳細設定を閉じる', ko: '고급 설정 접기', fr: 'Masquer les options', ms: 'Sembunyi pilihan', vi: 'Thu gọn cài đặt', id: 'Tutup pengaturan' },
+  '揪團名稱（選填）': { en: 'Group Title (Optional)', ja: 'グループ名（任意）', ko: '그룹 이름 (선택)', fr: 'Nom du groupe (Optionnel)', ms: 'Nama Kumpulan (Pilihan)', vi: 'Tên nhóm (Tùy chọn)', id: 'Nama Grup (Opsional)' },
+  '每人預算上限（選填）': { en: 'Budget / Person (Optional)', ja: '1人あたりの予算（任意）', ko: '1인 예산 상한 (선택)', fr: 'Budget / pers. (Optionnel)', ms: 'Bajet / Orang (Pilihan)', vi: 'Ngân sách / người', id: 'Budget / Orang' },
+  '預計取餐日（預約訂餐用，選填）': { en: 'Planned Pickup Date', ja: '受取予定日（予約用）', ko: '예정 픽업 날짜', fr: 'Date de retrait prévue', ms: 'Tarikh Ambil Dirancang', vi: 'Ngày lấy dự kiến', id: 'Tanggal Ambil Rencana' },
+  '預計取餐時間（選填）': { en: 'Planned Pickup Time', ja: '受取予定時刻', ko: '예정 픽업 시간', fr: 'Heure de retrait prévue', ms: 'Masa Ambil Dirancang', vi: 'Giờ lấy dự kiến', id: 'Jam Ambil Rencana' },
+  '建立揪團並取得邀請連結': { en: 'Create Group & Get Invite Link', ja: 'グループ作成・招待リンク取得', ko: '그룹 만들고 초대 링크 받기', fr: 'Créer et obtenir le lien', ms: 'Buat Kumpulan & Dapatkan Pautan', vi: 'Tạo nhóm & Lấy link mời', id: 'Buat Grup & Ambil Link' },
+  '建立中...': { en: 'Creating...', ja: '作成中…', ko: '생성 중...', fr: 'Création...', ms: 'Sedang dibuat...', vi: 'Đang tạo...', id: 'Membuat...' },
+  '一鍵套用': { en: 'Apply', ja: '適用', ko: '적용', fr: 'Appliquer', ms: 'Guna', vi: 'Áp dụng', id: 'Terapkan' },
+  '團號或邀請連結': { en: 'Group Code or Invite Link', ja: 'グループコードまたは招待リンク', ko: '그룹 코드 또는 초대 링크', fr: 'Code ou lien d’invitation', ms: 'Kod atau Pautan Jemputan', vi: 'Mã nhóm hoặc link mời', id: 'Kode Grup atau Link' },
+  '你的名字 *': { en: 'Your Name *', ja: 'あなたの名前 *', ko: '내 이름 *', fr: 'Votre nom *', ms: 'Nama Anda *', vi: 'Tên của bạn *', id: 'Namamu *' },
+  '例：小美（讓大家知道這份是你的）': { en: 'e.g. Amy', ja: '例：ハナコ', ko: '예: 지민', fr: 'ex. Camille', ms: 'cth. Siti', vi: 'VD: Lan', id: 'cth. Rani' },
+  '加入揪團並開始點餐': { en: 'Join & Pick Food', ja: '参加して注文をはじめる', ko: '참여하고 메뉴 고르기', fr: 'Rejoindre et commander', ms: 'Sertai & Pilih Makanan', vi: 'Tham gia & Chọn món', id: 'Gabung & Pilih Menu' },
+  '加入中...': { en: 'Joining...', ja: '参加中…', ko: '참여 중...', fr: 'Connexion...', ms: 'Menyertai...', vi: 'Đang vào...', id: 'Bergabung...' },
+  '回到該團': { en: 'Go to Group', ja: 'グループへ戻る', ko: '그룹으로 이동', fr: 'Aller au groupe', ms: 'Ke Kumpulan', vi: 'Về nhóm đó', id: 'Ke Grup' },
+  '揪團代碼（點一下複製）': { en: 'Group Code · Tap to Copy', ja: 'グループコード（タップでコピー）', ko: '그룹 코드 (탭하여 복사)', fr: 'Code groupe (toucher pour copier)', ms: 'Kod Kumpulan (ketik untuk salin)', vi: 'Mã nhóm (chạm để sao chép)', id: 'Kode Grup (ketuk untuk salin)' },
+  '複製邀請連結': { en: 'Copy Link', ja: 'リンクをコピー', ko: '초대 링크 복사', fr: 'Copier le lien', ms: 'Salin Pautan', vi: 'Sao chép link', id: 'Salin Link' },
+  '收合 QR': { en: 'Hide QR', ja: 'QRを閉じる', ko: 'QR 닫기', fr: 'Masquer QR', ms: 'Tutup QR', vi: 'Ẩn QR', id: 'Tutup QR' },
+  '請朋友掃碼即可直接加入點餐': { en: 'Scan to join this group order', ja: 'QRコード読み取りでそのまま参加できます', ko: 'QR 스캔으로 바로 그룹 주문에 참여할 수 있어요', fr: 'Scannez pour rejoindre la commande', ms: 'Imbas untuk sertai pesanan kumpulan', vi: 'Quét mã để vào chọn món ngay', id: 'Pindai untuk langsung gabung pesan' },
+  '點餐中': { en: 'Open', ja: '注文受付中', ko: '주문 중', fr: 'Ouvert', ms: 'Dibuka', vi: 'Đang mở', id: 'Dibuka' },
+  '已鎖單': { en: 'Locked', ja: 'ロック済', ko: '잠김', fr: 'Verrouillé', ms: 'Dikunci', vi: 'Đã khóa', id: 'Dikunci' },
+  '已截止': { en: 'Closed', ja: '締切済', ko: '마감됨', fr: 'Clos', ms: 'Ditutup', vi: 'Đã chốt', id: 'Ditutup' },
+  '主揪': { en: 'Host', ja: '幹事', ko: '방장', fr: 'Hôte', ms: 'Ketua', vi: 'Trưởng nhóm', id: 'Host' },
+  '已選好': { en: 'Ready', ja: '選択完了', ko: '선택 완료', fr: 'Prêt', ms: 'Sedia', vi: 'Đã xong', id: 'Siap' },
+  '選餐中': { en: 'Picking', ja: '選択中', ko: '고르는 중', fr: 'En cours', ms: 'Memilih', vi: 'Đang chọn', id: 'Memilih' },
+  '未點餐': { en: 'Waiting', ja: '未注文', ko: '미주문', fr: 'En attente', ms: 'Belum pesan', vi: 'Chưa chọn', id: 'Belum pesan' },
+  '未收款': { en: 'Unpaid', ja: '未回収', ko: '미수금', fr: 'Impayé', ms: 'Belum bayar', vi: 'Chưa thu', id: 'Belum bayar' },
+  '✓ 已收': { en: '✓ Paid', ja: '✓ 回収済', ko: '✓ 수금완료', fr: '✓ Payé', ms: '✓ Dibayar', vi: '✓ Đã thu', id: '✓ Lunas' },
+  '幫他點': { en: 'Order', ja: '代理注文', ko: '대신 담기', fr: 'Commander', ms: 'Pesan utk dia', vi: 'Đặt hộ', id: 'Pesankan' },
+  '代點': { en: 'Add Friend', ja: '代理追加', ko: '대신 담기', fr: 'Ajouter ami', ms: 'Tambah rakan', vi: 'Đặt hộ', id: 'Tambah teman' },
+  '複製分帳': { en: 'Split', ja: '割り勘コピー', ko: '정산 복사', fr: 'Partager', ms: 'Salin Bil', vi: 'Chia tiền', id: 'Salin Patungan' },
+  '複製分帳明細': { en: 'Copy Split', ja: '割り勘明細コピー', ko: '정산 내역 복사', fr: 'Copier le partage', ms: 'Salin Pecahan', vi: 'Sao chép chia tiền', id: 'Salin Rincian' },
+  '複製未付提醒': { en: 'Unpaid List', ja: '未払いリマインド', ko: '미납자 알림 복사', fr: 'Rappel impayés', ms: 'Peringatan Belum Bayar', vi: 'Nhắc chưa trả', id: 'Pengingat Belum Bayar' },
+  '裝同一袋': { en: 'One Bag', ja: '一袋にまとめる', ko: '한 봉지에 담기', fr: 'Un seul sac', ms: 'Satu beg', vi: 'Chung 1 túi', id: 'Satu kantong' },
+  '分開裝': { en: 'Separate', ja: '別々に分ける', ko: '따로 담기', fr: 'Séparés', ms: 'Asingkan', vi: 'Để riêng', id: 'Dipisah' },
+  '請選擇': { en: 'Choose', ja: '選択してください', ko: '선택하세요', fr: 'Choisir', ms: 'Sila pilih', vi: 'Hãy chọn', id: 'Silakan pilih' },
+  '尚未選擇': { en: 'Not chosen', ja: '未選択', ko: '미선택', fr: 'Non choisi', ms: 'Belum pilih', vi: 'Chưa chọn', id: 'Belum dipilih' },
+  '各團員炸物裝袋設定（每人分開選擇）': { en: 'Per-Member Fried Item Bagging', ja: 'メンバー別 揚げ物袋分け設定', ko: '멤버별 튀김 포장 설정', fr: 'Emballage fritures par personne', ms: 'Pembungkusan Gorengan Mengikut Ahli', vi: 'Đóng gói đồ chiên theo từng người', id: 'Kemasan Gorengan Per Orang' },
+  '去菜單挑選餐點': { en: 'Browse Menu & Order', ja: 'メニューから選ぶ', ko: '메뉴 고르러 가기', fr: 'Parcourir le menu', ms: 'Pilih dari Menu', vi: 'Xem thực đơn & chọn món', id: 'Pilih Menu' },
+  '去菜單選我的餐點': { en: 'Pick My Food', ja: '自分の料理を選ぶ', ko: '내 메뉴 고르기', fr: 'Choisir mon plat', ms: 'Pilih Makanan Saya', vi: 'Chọn món của tôi', id: 'Pilih Menuku' },
+  '回菜單點餐': { en: 'Menu', ja: 'メニューへ', ko: '메뉴로', fr: 'Menu', ms: 'Menu', vi: 'Thực đơn', id: 'Menu' },
+  '回菜單繼續加點': { en: 'Add More', ja: 'さらに追加', ko: '더 담기', fr: 'Ajouter plus', ms: 'Tambah Lagi', vi: 'Chọn thêm', id: 'Tambah Lagi' },
+  '公告 / 截單': { en: 'Settings', ja: '伝言・締切', ko: '공지 / 마감', fr: 'Réglages', ms: 'Tetapan', vi: 'Thông báo / Hạn', id: 'Pengaturan' },
+  '鎖單': { en: 'Lock', ja: 'ロック', ko: '잠그기', fr: 'Verrouiller', ms: 'Kunci', vi: 'Khóa', id: 'Kunci' },
+  '解鎖': { en: 'Unlock', ja: '解除', ko: '잠금 해제', fr: 'Déverrouiller', ms: 'Buka Kunci', vi: 'Mở khóa', id: 'Buka Kunci' },
+  '解散': { en: 'Dissolve', ja: '解散', ko: '해산', fr: 'Dissoudre', ms: 'Bubar', vi: 'Giải tán', id: 'Bubarkan' },
+  '離開此揪團': { en: 'Leave Group', ja: 'グループを出る', ko: '그룹 나가기', fr: 'Quitter le groupe', ms: 'Keluar Kumpulan', vi: 'Rời nhóm', id: 'Keluar Grup' },
+  '還想修改我的餐點': { en: 'Edit My Items', ja: '注文を変更する', ko: '내 메뉴 수정하기', fr: 'Modifier mes plats', ms: 'Ubah Pesanan Saya', vi: 'Sửa món của tôi', id: 'Ubah Pesananku' },
+  '主揪已鎖單結帳中...': { en: 'Host is checking out...', ja: '幹事が会計手続き中…', ko: '방장이 결제 진행 중...', fr: 'L’hôte passe commande...', ms: 'Ketua sedang membuat bayaran...', vi: 'Trưởng nhóm đang thanh toán...', id: 'Host sedang checkout...' },
+  '已過截止時間，等待主揪結帳...': { en: 'Cutoff passed, waiting for Host...', ja: '締切を過ぎました。幹事の会計待ち…', ko: '마감 시간이 지났습니다. 결제 대기 중...', fr: 'Délai dépassé, en attente de l’hôte...', ms: 'Masa tamat, menunggu ketua...', vi: 'Đã hết giờ chốt, chờ trưởng nhóm...', id: 'Waktu habis, menunggu host...' },
+  '完成並回到點餐頁': { en: 'Done', ja: '完了してメニューへ', ko: '완료하고 메뉴로', fr: 'Terminer', ms: 'Selesai', vi: 'Hoàn tất', id: 'Selesai' },
+  '查看團單 / 統一結帳': { en: 'Group Cart & Checkout', ja: 'グループ確認・一括会計', ko: '그룹 주문 확인 / 일괄 결제', fr: 'Panier groupé & Payer', ms: 'Lihat Kumpulan & Bayar', vi: 'Xem đơn nhóm / Thanh toán', id: 'Lihat Grup & Bayar' },
+  '已送出給主揪・查看團單': { en: 'Ready · View Group', ja: '送信済・グループ確認', ko: '전송됨 · 그룹 보기', fr: 'Prêt · Voir groupe', ms: 'Sedia · Lihat Kumpulan', vi: 'Đã gửi · Xem nhóm', id: 'Siap · Lihat Grup' },
+  '點好了・查看並送給主揪': { en: 'Review & Send to Host', ja: '確認して幹事に送る', ko: '확인 후 방장에게 전송', fr: 'Vérifier et envoyer', ms: 'Semak & Hantar', vi: 'Xem & Gửi trưởng nhóm', id: 'Cek & Kirim ke Host' },
+  '邀請': { en: 'Invite', ja: '招待', ko: '초대', fr: 'Inviter', ms: 'Jemput', vi: 'Mời', id: 'Undang' },
+  '看團單': { en: 'Group', ja: '確認', ko: '그룹 보기', fr: 'Groupe', ms: 'Lihat', vi: 'Xem nhóm', id: 'Lihat Grup' },
+  '完成代點': { en: 'Done', ja: '代理完了', ko: '대신 담기 완료', fr: 'Terminé', ms: 'Selesai', vi: 'Xong', id: 'Selesai' },
+  '修改': { en: 'Edit', ja: '変更', ko: '수정', fr: 'Modifier', ms: 'Ubah', vi: 'Sửa', id: 'Ubah' },
+  '編輯': { en: 'Edit', ja: '編集', ko: '수정', fr: 'Modifier', ms: 'Edit', vi: 'Sửa', id: 'Edit' },
+  '取消': { en: 'Cancel', ja: 'キャンセル', ko: '취소', fr: 'Annuler', ms: 'Batal', vi: 'Hủy', id: 'Batal' },
+  '儲存並同步給大家': { en: 'Save & Sync', ja: '保存して全員に同期', ko: '저장 및 동기화', fr: 'Enregistrer', ms: 'Simpan & Segerak', vi: 'Lưu & Đồng bộ', id: 'Simpan & Sinkron' },
+  '看取餐進度': { en: 'Track Order', ja: '進捗を見る', ko: '진행 상황 보기', fr: 'Suivre', ms: 'Semak Status', vi: 'Xem tiến độ', id: 'Lacak Pesanan' },
+  '揪團分帳與收款清單': { en: 'Group Split & Payment Tracker', ja: 'グループ割り勘・回収リスト', ko: '그룹 정산 및 수금 목록', fr: 'Partage & suivi des paiements', ms: 'Pecahan & Penjejak Bayaran', vi: 'Chia tiền & Theo dõi thu tiền', id: 'Patungan & Pelacak Bayar' },
+  '✓ 全員款項已收齊': { en: '✓ All paid', ja: '✓ 全員回収完了', ko: '✓ 전원 수금 완료', fr: '✓ Tout est payé', ms: '✓ Semua sudah bayar', vi: '✓ Đã thu đủ', id: '✓ Semua lunas' },
+  '目前還沒有任何餐點': { en: 'No items yet', ja: 'まだ注文がありません', ko: '아직 담긴 메뉴가 없습니다', fr: 'Aucun plat pour le moment', ms: 'Belum ada item', vi: 'Chưa có món nào', id: 'Belum ada menu' },
+  '還沒點餐，按下方按鈕回菜單挑選': { en: 'No items yet — tap below to pick food', ja: 'まだ未選択です。下のボタンから選んでください', ko: '아직 메뉴를 고르지 않았어요. 아래 버튼으로 선택하세요', fr: 'Aucun plat — appuyez ci-dessous pour choisir', ms: 'Belum pesan — ketik di bawah untuk pilih', vi: 'Chưa chọn món — bấm bên dưới để chọn', id: 'Belum pilih — ketuk di bawah untuk pilih menu' },
+  '尚未選擇餐點': { en: 'No items yet', ja: '未選択', ko: '아직 미선택', fr: 'Aucun plat', ms: 'Belum pilih', vi: 'Chưa chọn món', id: 'Belum pilih' },
+  '已鎖單・主揪結帳中': { en: 'Locked for checkout', ja: 'ロック済・幹事会計中', ko: '잠김 · 방장 결제 중', fr: 'Verrouillé pour paiement', ms: 'Dikunci untuk bayaran', vi: 'Đã khóa · Đang thanh toán', id: 'Dikunci · Sedang bayar' },
+  '已到截止時間': { en: 'Deadline passed', ja: '締切時間を過ぎました', ko: '마감 시간 경과', fr: 'Heure limite dépassée', ms: 'Masa tutup tamat', vi: 'Đã quá giờ chốt', id: 'Batas waktu lewat' },
+  '新增主揪留言／收款提醒或截單日期時間（團員皆可見）': { en: 'Add host note / cutoff date & time', ja: '幹事からの伝言・締切日時を追加', ko: '방장 공지 / 마감 일시 추가', fr: 'Ajouter une note / date limite', ms: 'Tambah nota ketua / tarikh tutup', vi: 'Thêm lời nhắn / giờ chốt đơn', id: 'Tambah catatan host / batas waktu' },
+  '編輯主揪公告與截單日期時間': { en: 'Edit Announcement & Cutoff', ja: '伝言と締切日時を編集', ko: '공지 및 마감 일시 수정', fr: 'Modifier l’annonce et la limite', ms: 'Edit Pengumuman & Masa Tutup', vi: 'Sửa thông báo & giờ chốt', id: 'Edit Pengumuman & Batas Waktu' },
+  '主揪留言／收款與發餐提醒': { en: 'Host Announcement', ja: '幹事からの伝言', ko: '방장 공지', fr: 'Annonce de l’hôte', ms: 'Pengumuman Ketua', vi: 'Thông báo trưởng nhóm', id: 'Pengumuman Host' },
+  '重設截單時間': { en: 'Reset Cutoff', ja: '締切を再設定', ko: '마감 시간 재설정', fr: 'Modifier la limite', ms: 'Tetap Semula Had', vi: 'Đặt lại giờ chốt', id: 'Atur Ulang Batas' },
+  '揪團名稱': { en: 'Group Title', ja: 'グループ名', ko: '그룹 이름', fr: 'Nom du groupe', ms: 'Nama Kumpulan', vi: 'Tên nhóm', id: 'Nama Grup' },
+  '每人預算上限': { en: 'Budget / Person', ja: '1人予算上限', ko: '1인 예산 상한', fr: 'Budget / pers.', ms: 'Had Bajet / Orang', vi: 'Ngân sách / người', id: 'Batas Budget / Orang' },
+  '新截單日期': { en: 'New Date', ja: '新しい締切日', ko: '새 마감 날짜', fr: 'Nouvelle date', ms: 'Tarikh Baru', vi: 'Ngày chốt mới', id: 'Tanggal Baru' },
+  '新截單時間': { en: 'New Time', ja: '新しい締切時刻', ko: '새 마감 시각', fr: 'Nouvelle heure', ms: 'Masa Baru', vi: 'Giờ chốt mới', id: 'Jam Baru' }
+};
+
+function matchUnified8LangDynamicPattern(zhStr, lang) {
+  const s = String(zhStr || '').trim();
+  if (!s || lang === 'zh-TW') return null;
+  let m;
+
+  if ((m = s.match(/^還差\s*NT\$(\d+)\s*免費領「(.+)」$/))) {
+    const map = {
+      en: `Add NT$${m[1]} for free "${m[2]}"`,
+      ja: `あとNT$${m[1]}で「${m[2]}」無料！`,
+      ko: `NT$${m[1]} 더 담으면 "${m[2]}" 무료!`,
+      fr: `Plus que NT$${m[1]} pour "${m[2]}" offert !`,
+      ms: `Tambah NT$${m[1]} utk percuma "${m[2]}"!`,
+      vi: `Thêm NT$${m[1]} nhận miễn phí "${m[2]}"!`,
+      id: `Tambah NT$${m[1]} gratis "${m[2]}"!`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^還差\s*NT\$(\d+)\s*立即解鎖「(.+)」$/))) {
+    const map = {
+      en: `Add NT$${m[1]} to unlock "${m[2]}"`,
+      ja: `あとNT$${m[1]}で「${m[2]}」適用！`,
+      ko: `NT$${m[1]} 더 담으면 "${m[2]}" 할인!`,
+      fr: `Plus que NT$${m[1]} pour débloquer "${m[2]}"`,
+      ms: `Tambah NT$${m[1]} utk buka "${m[2]}"`,
+      vi: `Thêm NT$${m[1]} để mở ưu đãi "${m[2]}"`,
+      id: `Tambah NT$${m[1]} untuk buka "${m[2]}"`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^再多點\s*1\s*份即享「(.+)」$/))) {
+    const map = {
+      en: `Add 1 more item for "${m[1]}"`,
+      ja: `もう1品追加で「${m[1]}」適用！`,
+      ko: `1개 더 담으면 "${m[1]}" 적용!`,
+      fr: `Ajoutez 1 plat pour "${m[1]}"`,
+      ms: `Tambah 1 item utk "${m[1]}"`,
+      vi: `Thêm 1 món để hưởng "${m[1]}"`,
+      id: `Tambah 1 menu untuk "${m[1]}"`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^組合加購現折\s*NT\$(\d+)$/))) {
+    const map = {
+      en: `Save NT$${m[1]} with Combo`,
+      ja: `セット追加でNT$${m[1]}引き`,
+      ko: `세트 추가 시 NT$${m[1]} 할인`,
+      fr: `-NT$${m[1]} en menu duo`,
+      ms: `Jimat NT$${m[1]} dgn Kombo`,
+      vi: `Giảm ngay NT$${m[1]} khi ghép combo`,
+      id: `Hemat NT$${m[1]} dengan Paket`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^(\d+)位團友已點$/))) {
+    const map = {
+      en: `${m[1]} in group picked`,
+      ja: `仲間${m[1]}人が注文中`,
+      ko: `그룹 ${m[1]}명 선택`,
+      fr: `${m[1]} ami(s) ont choisi`,
+      ms: `${m[1]} ahli telah pilih`,
+      vi: `${m[1]} bạn đã chọn`,
+      id: `${m[1]} teman sudah pilih`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^炸物裝袋（(\d+)份）$/))) {
+    const map = {
+      en: `Fried (${m[1]} pcs)`,
+      ja: `揚げ物袋分け（${m[1]}品）`,
+      ko: `튀김 포장 (${m[1]}개)`,
+      fr: `Fritures (${m[1]})`,
+      ms: `Gorengan (${m[1]})`,
+      vi: `Đồ chiên (${m[1]} phần)`,
+      id: `Gorengan (${m[1]} porsi)`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^依團員\s*\((\d+)\)$/))) {
+    const map = { en: `Members (${m[1]})`, ja: `メンバー別 (${m[1]})`, ko: `멤버별 (${m[1]})`, fr: `Membres (${m[1]})`, ms: `Ahli (${m[1]})`, vi: `Theo người (${m[1]})`, id: `Per Anggota (${m[1]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^餐點彙總\s*\((\d+)\)$/))) {
+    const map = { en: `Summary (${m[1]})`, ja: `料理まとめ (${m[1]})`, ko: `메뉴 요약 (${m[1]})`, fr: `Résumé (${m[1]})`, ms: `Ringkasan (${m[1]})`, vi: `Tổng hợp (${m[1]})`, id: `Ringkasan (${m[1]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^揪團中\((\d+)\)$/))) {
+    const map = { en: `Group(${m[1]})`, ja: `グループ(${m[1]})`, ko: `그룹(${m[1]})`, fr: `Groupe(${m[1]})`, ms: `Grup(${m[1]})`, vi: `Nhóm(${m[1]})`, id: `Grup(${m[1]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^查看揪團\s*\((\d+)人\)$/))) {
+    const map = { en: `View Group (${m[1]})`, ja: `グループを見る (${m[1]}人)`, ko: `그룹 보기 (${m[1]}명)`, fr: `Voir le groupe (${m[1]})`, ms: `Lihat Kumpulan (${m[1]})`, vi: `Xem nhóm (${m[1]} người)`, id: `Lihat Grup (${m[1]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^(\d+)\s*人\s*[·・]\s*(\d+)\s*份$/))) {
+    const map = { en: `${m[1]} ppl · ${m[2]} items`, ja: `${m[1]}人・${m[2]}品`, ko: `${m[1]}명 · ${m[2]}개`, fr: `${m[1]} pers. · ${m[2]} art.`, ms: `${m[1]} org · ${m[2]} item`, vi: `${m[1]} người · ${m[2]} món`, id: `${m[1]} org · ${m[2]} item` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^預算\s*\$(\d+)$/))) {
+    const map = { en: `Budget $${m[1]}`, ja: `予算$${m[1]}`, ko: `예산 $${m[1]}`, fr: `Budget $${m[1]}`, ms: `Bajet $${m[1]}`, vi: `Ngân sách $${m[1]}`, id: `Budget $${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^今天\s*(\d{2}:\d{2})$/))) {
+    const map = { en: `Today ${m[1]}`, ja: `今日 ${m[1]}`, ko: `오늘 ${m[1]}`, fr: `Aujourd’hui ${m[1]}`, ms: `Hari ini ${m[1]}`, vi: `Hôm nay ${m[1]}`, id: `Hari ini ${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^明天\s*(\d{2}:\d{2})$/))) {
+    const map = { en: `Tomorrow ${m[1]}`, ja: `明日 ${m[1]}`, ko: `내일 ${m[1]}`, fr: `Demain ${m[1]}`, ms: `Esok ${m[1]}`, vi: `Ngày mai ${m[1]}`, id: `Besok ${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^後天\s*(\d{2}:\d{2})$/))) {
+    const map = { en: `+2d ${m[1]}`, ja: `明後日 ${m[1]}`, ko: `모레 ${m[1]}`, fr: `Après-demain ${m[1]}`, ms: `Lusa ${m[1]}`, vi: `Ngày kia ${m[1]}`, id: `Lusa ${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^預計\s*(.+)\s*截止$/))) {
+    const map = { en: `Closes ${m[1]}`, ja: `${m[1]} 締切予定`, ko: `${m[1]} 마감 예정`, fr: `Clôture : ${m[1]}`, ms: `Tutup ${m[1]}`, vi: `Chốt lúc ${m[1]}`, id: `Tutup ${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^已過截止時間（(.+)）$/))) {
+    const map = { en: `Closed (${m[1]})`, ja: `締切済（${m[1]}）`, ko: `마감됨 (${m[1]})`, fr: `Clos (${m[1]})`, ms: `Ditutup (${m[1]})`, vi: `Đã hết hạn (${m[1]})`, id: `Ditutup (${m[1]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^剩\s*(\d+)\s*分鐘收單（(.+)\s*截止）$/))) {
+    const map = { en: `${m[1]}m left (${m[2]})`, ja: `あと${m[1]}分（${m[2]}締切）`, ko: `${m[1]}분 남음 (${m[2]} 마감)`, fr: `${m[1]} min restantes (${m[2]})`, ms: `Baki ${m[1]} min (${m[2]})`, vi: `Còn ${m[1]} phút (${m[2]})`, id: `Sisa ${m[1]} mnt (${m[2]})` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^剩(\d+)分$/))) {
+    const map = { en: `${m[1]}m`, ja: `残${m[1]}分`, ko: `${m[1]}분`, fr: `${m[1]}m`, ms: `${m[1]}m`, vi: `${m[1]}p`, id: `${m[1]}m` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^統一結帳・(\d+)\s*份・NT\$\s*(\d+)$/))) {
+    const map = {
+      en: `Checkout ${m[1]} Items · NT$ ${m[2]}`,
+      ja: `まとめて会計・${m[1]}品・NT$ ${m[2]}`,
+      ko: `일괄 결제 · ${m[1]}개 · NT$ ${m[2]}`,
+      fr: `Payer ${m[1]} art. · NT$ ${m[2]}`,
+      ms: `Bayar ${m[1]} item · NT$ ${m[2]}`,
+      vi: `Thanh toán ${m[1]} món · NT$ ${m[2]}`,
+      id: `Bayar ${m[1]} item · NT$ ${m[2]}`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^我選好了・通知主揪（(\d+)\s*份）$/))) {
+    const map = {
+      en: `I'm Ready · Notify Host (${m[1]})`,
+      ja: `選択完了・幹事に通知（${m[1]}品）`,
+      ko: `선택 완료 · 방장에게 알림 (${m[1]}개)`,
+      fr: `Prêt · Prévenir l’hôte (${m[1]})`,
+      ms: `Sedia · Maklum Ketua (${m[1]})`,
+      vi: `Chọn xong · Báo trưởng nhóm (${m[1]})`,
+      id: `Siap · Kabari Host (${m[1]})`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^全團再湊\s*NT\$(\d+)\s*解鎖「(.+)」$/))) {
+    const map = {
+      en: `Group needs NT$${m[1]} more for "${m[2]}"`,
+      ja: `グループ全体であとNT$${m[1]}で「${m[2]}」適用！`,
+      ko: `그룹 전체 NT$${m[1]} 더 모이면 "${m[2]}" 적용!`,
+      fr: `Encore NT$${m[1]} en groupe pour "${m[2]}"`,
+      ms: `Kumpulan perlu NT$${m[1]} lagi utk "${m[2]}"`,
+      vi: `Cả nhóm cần thêm NT$${m[1]} để mở "${m[2]}"`,
+      id: `Grup butuh NT$${m[1]} lagi untuk "${m[2]}"`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^全團已達「(.+)」優惠門檻（目前\s*NT\$(\d+)）！$/))) {
+    const map = {
+      en: `Group unlocked "${m[1]}" (NT$${m[2]})!`,
+      ja: `グループで「${m[1]}」達成（現在NT$${m[2]}）！`,
+      ko: `그룹 "${m[1]}" 달성 (현재 NT$${m[2]})!`,
+      fr: `Offre "${m[1]}" débloquée (NT$${m[2]}) !`,
+      ms: `Kumpulan capai "${m[1]}" (NT$${m[2]})!`,
+      vi: `Cả nhóm đã đạt "${m[1]}" (NT$${m[2]})!`,
+      id: `Grup capai "${m[1]}" (NT$${m[2]})!`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^主揪已送出訂單！取餐號\s*#(.+)$/))) {
+    const map = {
+      en: `Order placed! Pickup #${m[1]}`,
+      ja: `注文確定！受取番号 #${m[1]}`,
+      ko: `주문 완료! 픽업 번호 #${m[1]}`,
+      fr: `Commande envoyée ! Retrait #${m[1]}`,
+      ms: `Pesanan dihantar! No. #${m[1]}`,
+      vi: `Đã đặt đơn! Số nhận #${m[1]}`,
+      id: `Pesanan terkirim! No. #${m[1]}`
+    };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^你的應付金額：NT\$\s*(\d+)$/))) {
+    const map = { en: `Your share: NT$ ${m[1]}`, ja: `あなたの負担額：NT$ ${m[1]}`, ko: `내 정산 금액: NT$ ${m[1]}`, fr: `Votre part : NT$ ${m[1]}`, ms: `Bahagian anda: NT$ ${m[1]}`, vi: `Phần của bạn: NT$ ${m[1]}`, id: `Bagianmu: NT$ ${m[1]}` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^已設定今日\s*(\d{2}:\d{2})\s*下課準時取餐！$/))) {
+    const map = { en: `Pickup set for today ${m[1]}!`, ja: `本日 ${m[1]} 休み時間受取に設定しました！`, ko: `오늘 ${m[1]} 픽업으로 설정했어요!`, fr: `Retrait réglé aujourd’hui à ${m[1]} !`, ms: `Masa ambil ditetapkan ${m[1]} hari ini!`, vi: `Đã chọn nhận lúc ${m[1]} hôm nay!`, id: `Ambil diatur jam ${m[1]} hari ini!` };
+    return map[lang] || map.en;
+  }
+  if ((m = s.match(/^小咪對話紀錄\s*\((\d+)\s*則\)$/))) {
+    const map = { en: `Mimi Chat (${m[1]})`, ja: `ミミとの履歴 (${m[1]}件)`, ko: `미미 대화 기록 (${m[1]})`, fr: `Chat Mimi (${m[1]})`, ms: `Sembang Mimi (${m[1]})`, vi: `Trò chuyện với Mimi (${m[1]})`, id: `Obrolan Mimi (${m[1]})` };
+    return map[lang] || map.en;
+  }
+  return null;
+}
+
 function lookupExtraLocaleText(zhText, lang) {
-  if (!zhText || !EXTRA_UI_LOCALES[lang]) return null;
+  if (!zhText) return null;
   const key = String(zhText).trim();
   if (!key) return null;
+  if (MEALFLOW_8LANG_PHRASES[key] && MEALFLOW_8LANG_PHRASES[key][lang]) {
+    return MEALFLOW_8LANG_PHRASES[key][lang];
+  }
   const table = EXTRA_UI_LOCALES[lang];
-  if (table[key] !== undefined) return table[key];
+  if (table && table[key] !== undefined) return table[key];
   if (typeof I18N_DICTIONARY !== 'undefined' && I18N_DICTIONARY[key] && typeof I18N_DICTIONARY[key] === 'object' && I18N_DICTIONARY[key][lang]) {
     return I18N_DICTIONARY[key][lang];
   }
-  return matchExtraLocaleDynamicPattern(key, lang);
+  const unifiedHit = matchUnified8LangDynamicPattern(key, lang);
+  if (unifiedHit !== null) return unifiedHit;
+  return table ? matchExtraLocaleDynamicPattern(key, lang) : null;
 }
 
 function t(zhText, enText, jaText, koText) {
   const lang = getCurrentAppLang();
   if (lang === 'zh-TW') return zhText;
-  if (lang === 'en') return enText !== undefined ? enText : zhText;
-  if (lang === 'ja') return jaText !== undefined ? jaText : (enText !== undefined ? enText : zhText);
-  if (lang === 'ko') return koText !== undefined ? koText : (enText !== undefined ? enText : zhText);
+  if (lang === 'en') {
+    if (enText !== undefined) return enText;
+    const hit = lookupExtraLocaleText(zhText, 'en');
+    return hit !== null ? hit : zhText;
+  }
+  if (lang === 'ja') {
+    if (jaText !== undefined) return jaText;
+    const hit = lookupExtraLocaleText(zhText, 'ja');
+    return hit !== null ? hit : (enText !== undefined ? enText : zhText);
+  }
+  if (lang === 'ko') {
+    if (koText !== undefined) return koText;
+    const hit = lookupExtraLocaleText(zhText, 'ko');
+    return hit !== null ? hit : (enText !== undefined ? enText : zhText);
+  }
   const extraHit = lookupExtraLocaleText(zhText, lang);
   if (extraHit !== null) return extraHit;
   return enText !== undefined ? enText : zhText;
@@ -2563,10 +2937,10 @@ function translateSystemText(rawText) {
   const trailingWs = orig.slice(startIdx + trimmed.length);
   const langIdx = lang === 'ja' ? 2 : (lang === 'ko' ? 3 : 1);
 
-  // 1. 優先查詢新增語系 (fr/ms/vi/id) 專屬表與完整精確詞典比對
-  const extraExact = EXTRA_UI_LOCALES[lang] ? lookupExtraLocaleText(trimmed, lang) : null;
-  if (extraExact !== null) {
-    return `${leadingWs}${extraExact}${trailingWs}`;
+  // 1. 優先查詢統一 8 語系擴充表、新增語系表與完整精確詞典比對
+  const unifiedOrExtra = lookupExtraLocaleText(trimmed, lang);
+  if (unifiedOrExtra !== null) {
+    return `${leadingWs}${unifiedOrExtra}${trailingWs}`;
   }
   const exactDict = I18N_DICTIONARY[trimmed];
   if (exactDict) {
@@ -2582,7 +2956,7 @@ function translateSystemText(rawText) {
   if (emojiPrefixMatch) {
     const prefix = emojiPrefixMatch[1].trim();
     const body = emojiPrefixMatch[2].trim();
-    const extraBody = EXTRA_UI_LOCALES[lang] ? lookupExtraLocaleText(body, lang) : null;
+    const extraBody = lookupExtraLocaleText(body, lang);
     if (extraBody !== null) {
       return `${leadingWs}${prefix} ${extraBody}${trailingWs}`;
     }
@@ -2845,7 +3219,7 @@ function syncHeaderLanguageControls() {
   const lookupBtn = document.getElementById('btnOpenOrderLookup');
   if (lookupBtn) lookupBtn.innerHTML = iconHtml('search') + t('查單', 'Lookup', '照会', '조회');
   const advisorBtn = document.getElementById('btnOpenAiAdvisor');
-  if (advisorBtn) advisorBtn.innerHTML = iconHtml('sparkles') + t('選餐助手', 'Advisor', 'おすすめ', '추천');
+  if (advisorBtn) advisorBtn.innerHTML = iconHtml('sparkles') + t('問問小咪', 'Ask Mimi', 'ミミに聞く', '미미에게 묻기');
   const boardBtn = document.getElementById('headerPickupBoardBtn');
   if (boardBtn) boardBtn.innerHTML = iconHtml('tv') + t('叫號看板', 'Call Board', '呼出ボード', '호출 전광판');
 
@@ -2912,6 +3286,10 @@ function setAppLanguage(nextLang) {
   syncHeaderLanguageControls();
   if (typeof applyRouteView === 'function') applyRouteView();
   if (typeof updateCartUI === 'function') updateCartUI();
+  if (typeof renderGroupOrderModal === 'function' && document.getElementById('groupOrderModal')?.classList.contains('open')) {
+    renderGroupOrderModal();
+  }
+  if (typeof refreshGroupOrderUiElements === 'function') refreshGroupOrderUiElements(false);
   if (typeof renderMerchantView === 'function' && typeof state !== 'undefined' && state.routeMode === 'store' && state.isMerchantUnlocked) {
     renderMerchantView();
   }

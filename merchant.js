@@ -514,6 +514,9 @@ function switchMerchantStore(storeId) {
   state.merchantStoreId = storeId;
   try { localStorage.setItem('mealflow_last_merchant_store_id', storeId); } catch (e) {}
   state.posSelectedCategory = '全部';
+  state.merchantMenuSearch = '';
+  state.merchantMenuCatFilter = '全部';
+  state.merchantMenuStatusFilter = 'ALL';
   state.posCart = [];
   state.xpInlineModTargetCartIdx = -1;
   state.xpInlineModPreselect = {};
@@ -8375,13 +8378,14 @@ function formatFriendlyAiError(rawMsg, fallbackMsg) {
 }
 
 function formatAiForecastEngineLabel(fc) {
-  if (!fc) return t('規則引擎', 'Rule Engine');
-  if (fc.modelLabel) return String(fc.modelLabel);
+  if (!fc) return t('小咪快速推算', 'Mimi Quick Estimate', 'ミミ推算', '미미 추산');
+  const raw = String(fc.modelLabel || '').trim();
+  if (raw && !/gemini|flash|gemma|gpt|claude/i.test(raw)) return raw;
   const code = String(fc.engine || '').toUpperCase();
-  if (code === 'GEMINI_2_5_FLASH_LITE') return 'Gemini 2.5 Flash-Lite';
-  if (code === 'GEMINI_3_FLASH_PREVIEW') return 'Gemini 3 Flash Preview';
-  if (code.startsWith('GEMINI_')) return 'Gemini 3.5 Flash-Lite';
-  return t('規則引擎', 'Rule Engine');
+  if (code === 'MIMI_SMART' || code.startsWith('GEMINI_')) {
+    return t('小咪智慧備料', 'Mimi Smart Prep', 'ミミ仕込み予測', '미미 스마트 준비');
+  }
+  return t('小咪快速推算', 'Mimi Quick Estimate', 'ミミ推算', '미미 추산');
 }
 
 async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
@@ -8466,11 +8470,11 @@ function computeLocalAttributionSummary(paidOrders) {
   const SOURCE_LABELS = {
     menu_browse: '菜單自由瀏覽',
     popular_top: '人氣必點 Top 4',
-    cart_upsell: '購物車 AI 推薦加點',
+    cart_upsell: '購物車小咪推薦加點',
     checkout_impulse: '結帳順手帶加購區',
     combo_nudge: '組合優惠一缺一湊單',
     threshold_nudge: '滿額進度條補差額',
-    ai_concierge: 'AI 選餐助手推薦',
+    ai_concierge: '小咪選餐助手推薦',
     quick_reorder: '1 秒再點一次回購',
     group_plusone: '揪團 ＋1 跟點',
     group_order: '揪團訂團員點餐',
@@ -9081,10 +9085,10 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
           <div class="chart-card ai-prep-forecast-card">
             <div class="ai-prep-head">
               <div class="ai-prep-title-wrap">
-                <span class="ai-prep-title">${ic('sparkles')} ${t('AI 智慧備料預測', 'AI Smart Prep Forecast', 'AI仕込み予測', 'AI 스마트 준비 예측')}</span>
+                <span class="ai-prep-title">${ic('sparkles')} ${t('小咪智慧備料預測', 'Mimi Prep Forecast', 'ミミ仕込み予測', '미미 준비 예측')}</span>
                 ${fc ? `
                   <span class="ai-prep-engine-pill ${fc.fromCache ? 'cached' : ''}">
-                    ${fc.fromCache ? t('快取 0 Token', 'Cached · 0 Token') : escapeHtml(formatAiForecastEngineLabel(fc))}
+                    ${fc.fromCache ? t('小咪即時快取', 'Mimi Instant Cache', 'ミミ即時キャッシュ', '미미 즉시 캐시') : escapeHtml(formatAiForecastEngineLabel(fc))}
                   </span>
                 ` : ''}
               </div>
@@ -9557,6 +9561,169 @@ async function runAiTranslateStoreMenu(forceAll = false) {
 }
 
 // ==================== 6.4 店家整合設定中心 ====================
+function renderMerchantMenuFilteredCardsHtml(store, menusWithOrigIdxInput = null) {
+  if (!store) return '';
+  const rawMenus = store.menus || [];
+  const list = Array.isArray(menusWithOrigIdxInput)
+    ? menusWithOrigIdxInput
+    : (typeof sortMenusByCategoryPrice === 'function'
+      ? sortMenusByCategoryPrice(rawMenus.map((m, origIdx) => ({ ...m, __origIdx: origIdx })), '主餐')
+      : rawMenus.map((m, origIdx) => ({ ...m, __origIdx: origIdx })));
+
+  const kw = String(state.merchantMenuSearch || '').trim().toLowerCase();
+  const catFilter = String(state.merchantMenuCatFilter || '全部');
+  const statusFilter = String(state.merchantMenuStatusFilter || 'ALL');
+
+  const filtered = list.filter(m => {
+    const mCat = String(m.category || '主餐').trim() || '主餐';
+    if (catFilter !== '全部' && mCat !== catFilter) return false;
+    if (statusFilter === 'AVAILABLE' && m.soldOut) return false;
+    if (statusFilter === 'SOLDOUT' && !m.soldOut) return false;
+    if (kw) {
+      const hay = `${m.name || ''} ${m.nameEn || ''} ${mCat} ${m.tag || ''} ${m.soldOutGroup || ''}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  setTimeout(() => {
+    const cntEl = document.getElementById('mgrMenuFilteredCount');
+    if (cntEl) {
+      cntEl.textContent = (filtered.length === list.length)
+        ? t(`顯示全部 ${list.length} 道`, `Showing all ${list.length}`)
+        : t(`篩選顯示 ${filtered.length} / ${list.length} 道`, `Showing ${filtered.length} / ${list.length}`);
+    }
+  }, 0);
+
+  if (filtered.length === 0) {
+    return `
+      <div class="mgr-menu-empty-box">
+        <div style="font-weight:900; color:#475569; margin-bottom:8px;">${t('找不到符合條件的餐點', 'No matching menu items found', '該当するメニューがありません', '조건에 맞는 메뉴가 없습니다')}</div>
+        <button type="button" class="filter-chip" onclick="resetMerchantMenuFilters()">${t('清除搜尋與篩選', 'Reset Filters', 'フィルター解除', '필터 초기화')}</button>
+      </div>
+    `;
+  }
+
+  const renderCard = (m) => {
+    const idx = m.__origIdx;
+    const optCount = m.options ? Object.keys(m.options).length : 0;
+    const isSoldOut = Boolean(m.soldOut);
+    const dLimit = Number(m.dailyLimit) || 0;
+    const i18nBadge = (function () {
+      const i18nMap = (m.nameI18n && typeof m.nameI18n === 'object') ? m.nameI18n : {};
+      const langVals = {
+        en: String(i18nMap.en || m.nameEn || '').trim(),
+        ja: String(i18nMap.ja || m.nameJa || '').trim(),
+        ko: String(i18nMap.ko || m.nameKo || '').trim(),
+        fr: String(i18nMap.fr || '').trim(),
+        ms: String(i18nMap.ms || '').trim(),
+        vi: String(i18nMap.vi || '').trim(),
+        id: String(i18nMap.id || '').trim()
+      };
+      const all7 = ['en', 'ja', 'ko', 'fr', 'ms', 'vi', 'id'].every(k => Boolean(langVals[k]));
+      if (all7) {
+        const preview = `EN: ${langVals.en} | JA: ${langVals.ja} | KO: ${langVals.ko} | FR: ${langVals.fr} | MS: ${langVals.ms} | VI: ${langVals.vi} | ID: ${langVals.id}`;
+        return `<span class="mgr-menu-i18n-badge" title="${escapeHtml(preview)}">7 語</span>`;
+      }
+      if (langVals.en && langVals.ja && langVals.ko) {
+        const preview3 = `${langVals.en} / ${langVals.ja} / ${langVals.ko}（尚缺法／馬／越／印，可點上方小咪一鍵翻譯補齊）`;
+        return `<span class="mgr-menu-i18n-badge" style="background:#FEF3C7; color:#92400E; border-color:#FDE68A;" title="${escapeHtml(preview3)}">3 語</span>`;
+      }
+      return '';
+    })();
+
+    return `
+      <div class="mgr-menu-card ${isSoldOut ? 'is-sold-out' : ''}">
+        <div class="mgr-menu-top">
+          <div class="mgr-menu-badges">
+            <span class="mgr-menu-cat">${escapeHtml(trTerm(m.category || '主餐'))}</span>
+            ${optCount > 0 ? `<span class="mgr-menu-opt-badge">${optCount} ${t('組客製', 'opts', 'オプション', '옵션')}</span>` : ''}
+            ${m.soldOutGroup ? `<span class="mgr-menu-group-badge" title="${t('連動售完群組', 'Linked sold-out group')}">${escapeHtml(m.soldOutGroup)}</span>` : ''}
+            ${isSoldOut ? `<span class="sold-out-ribbon" style="${m.soldOutType === 'PERMANENT' ? 'background:#DC2626;' : 'background:#D97706;'}">${m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out of Stock', '長期品切', '장기 품절') : t('本日售完', 'Sold Out Today', '本日完売', '오늘 품절')}</span>` : (m.tag ? `<span data-dish-name="1" class="mgr-menu-tag-badge">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(m.tag) : m.tag))}</span>` : '')}
+            ${dLimit > 0 ? `<span class="mgr-menu-limit-badge">${t(`限量 ${dLimit} 份`, `Limit ${dLimit}`, `限定${dLimit}`, `한정 ${dLimit}`)}${m.remainingToday !== null && m.remainingToday !== undefined ? ` (${t('剩', 'Left', '残', '잔여')}:${m.remainingToday})` : ''}</span>` : ''}
+            ${i18nBadge}
+          </div>
+          <div data-dish-name="1" class="mgr-menu-name">${escapeHtml(trDishName(m))}</div>
+        </div>
+        <div class="mgr-menu-bottom">
+          <div class="mgr-menu-price-wrap">
+            <span class="mgr-menu-currency">$</span>
+            <input type="number" value="${m.price}" onchange="updateMenuItemPrice(${idx}, this.value)" class="mgr-menu-price-input">
+          </div>
+          <div class="mgr-menu-actions">
+            <button type="button" onclick="toggleMenuItemSoldOut(${idx})" class="mgr-menu-btn ${isSoldOut ? 'btn-restock' : 'btn-soldout'}">${isSoldOut ? t('上架', 'Restock', '販売再開', '재입고') : t('售罄', 'Sold Out', '売切', '품절')}</button>
+            ${optCount > 0 ? `<button type="button" onclick="openBatchApplyOptionsModal(${idx})" title="${escapeHtml(t('套用客製選項至其他餐點', 'Apply options to other dishes'))}" class="mgr-menu-btn btn-apply-opts">${t('套用客製', 'Apply Opts', '一括適用', '옵션 적용')}</button>` : ''}
+            <button type="button" onclick="openMenuEditModal(${idx})" class="mgr-menu-btn btn-edit">${t('編輯', 'Edit', '編集', '수정')}</button>
+            <button type="button" onclick="deleteMenuItem(${idx})" class="mgr-menu-btn btn-del">${t('刪', 'Del', '削除', '삭제')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  // 依分類分組呈現（即使選全部，也以清晰分類標題分段，一眼秒找！）
+  const grouped = {};
+  filtered.forEach(m => {
+    const c = String(m.category || '主餐').trim() || '主餐';
+    if (!grouped[c]) grouped[c] = [];
+    grouped[c].push(m);
+  });
+
+  return Object.entries(grouped).map(([catName, catItems]) => {
+    const soldCnt = catItems.filter(x => x.soldOut).length;
+    return `
+      <div class="mgr-menu-cat-section">
+        <div class="mgr-menu-cat-header">
+          <span class="mgr-menu-cat-bar"></span>
+          <strong>${escapeHtml(trTerm(catName))}</strong>
+          <span class="mgr-menu-cat-meta">${catItems.length} ${t('道', 'items', '品', '개')}${soldCnt > 0 ? ` · ${t(`售罄 ${soldCnt}`, `${soldCnt} out`)}` : ''}</span>
+        </div>
+        <div class="mgr-menu-grid">
+          ${catItems.map(renderCard).join('')}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function handleMerchantMenuSearchInput(val) {
+  state.merchantMenuSearch = String(val || '');
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  const box = document.getElementById('mgrMenuListContainer');
+  if (store && box) {
+    box.innerHTML = renderMerchantMenuFilteredCardsHtml(store);
+    const wrap = document.getElementById('mgrMenuSearchInput')?.parentElement;
+    if (wrap) {
+      let clr = wrap.querySelector('.mgr-menu-search-clear');
+      if (state.merchantMenuSearch && !clr) {
+        wrap.insertAdjacentHTML('beforeend', `<button type="button" class="mgr-menu-search-clear" onclick="handleMerchantMenuSearchInput(''); const inp=document.getElementById('mgrMenuSearchInput'); if(inp){inp.value=''; inp.focus();}" aria-label="清除">✕</button>`);
+      } else if (!state.merchantMenuSearch && clr) {
+        clr.remove();
+      }
+    }
+  }
+}
+
+function setMerchantMenuCatFilter(cat) {
+  state.merchantMenuCatFilter = String(cat || '全部');
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (store) renderMerchantSettingsPanel(store);
+}
+
+function setMerchantMenuStatusFilter(status) {
+  state.merchantMenuStatusFilter = ['AVAILABLE', 'SOLDOUT'].includes(status) ? status : 'ALL';
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (store) renderMerchantSettingsPanel(store);
+}
+
+function resetMerchantMenuFilters() {
+  state.merchantMenuSearch = '';
+  state.merchantMenuCatFilter = '全部';
+  state.merchantMenuStatusFilter = 'ALL';
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (store) renderMerchantSettingsPanel(store);
+}
+
 function renderMerchantSettingsPanel(store) {
   const panel = document.getElementById('storePanel-settings');
   if (!panel) return;
@@ -9632,9 +9799,9 @@ function renderMerchantSettingsPanel(store) {
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('新增餐點', 'Add Menu Item', 'メニューを追加', '메뉴 추가')}</h3>
-            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)" title="${t('自動將全店菜名、分類、客製選項與組合優惠補齊 7 國多語（英／日／韓／法／馬／越／印），已翻譯品項不重複消耗 Token', 'Auto-translate all dishes, categories, options & combo deals into 7 languages (EN/JA/KO/FR/MS/VI/ID)')}">
+            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)" title="${t('由小咪自動將全店菜名、分類、客製選項與組合優惠補齊 7 國多語（英／日／韓／法／馬／越／印），已翻譯品項不重複消耗額度', 'Mimi auto-translates all dishes, categories, options & combos into 7 languages')}">
               ${typeof mfIcon === 'function' ? mfIcon('globe') : ''}
-              <span>${state.aiMenuTranslating ? t('AI 7 國多語翻譯中...', 'Translating (7 langs)...') : t('AI 一鍵翻譯菜單（7 國多語：英／日／韓／法／馬／越／印）', 'AI Translate Menu (7 Langs: EN/JA/KO/FR/MS/VI/ID)')}</span>
+              <span>${state.aiMenuTranslating ? t('小咪 7 國多語翻譯中...', 'Mimi Translating (7 langs)...', 'ミミ多言語翻訳中...', '미미 7개국어 번역 중...') : t('小咪一鍵翻譯菜單（7 國多語）', 'Mimi Translate Menu (7 Langs)', 'ミミ7言語一括翻訳', '미미 7개국어 메뉴 번역')}</span>
             </button>
           </div>
           ${(function () {
@@ -9678,7 +9845,7 @@ function renderMerchantSettingsPanel(store) {
 
         <details class="settings-accordion">
           <summary>
-            <span>${t('智慧視覺菜單辨識', 'AI Menu Scan', 'AIメニュー認識', 'AI 메뉴 인식')}<span class="settings-accordion-meta">${t('拍照上傳或貼上文字批次匯入', 'Import by photo or text')}</span></span>
+            <span>${t('小咪視覺菜單辨識', 'Mimi Menu Scan', 'ミミ写真メニュー認識', '미미 사진 메뉴 인식')}<span class="settings-accordion-meta">${t('拍照上傳或貼上文字批次匯入', 'Import by photo or text', '写真やテキストから一括登録', '사진 또는 텍스트 일괄 등록')}</span></span>
           </summary>
           <div class="settings-accordion-body">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -9731,65 +9898,55 @@ function renderMerchantSettingsPanel(store) {
         })()}
 
         <div class="settings-section-card">
-          <div class="settings-section-head">
-            <h3 class="settings-section-title">${t(`目前架上菜單（共 ${menus.length} 道）`, `Active Menu (${menus.length} items)`, `登録メニュー（全${menus.length}品）`, `현재 메뉴 (총 ${menus.length}개)`)}</h3>
-          </div>
-          <div class="mgr-menu-grid">
-            ${menusWithOrigIdx.map((m) => {
-              const idx = m.__origIdx;
-              const optCount = m.options ? Object.keys(m.options).length : 0;
-              const isSoldOut = Boolean(m.soldOut);
-              const dLimit = Number(m.dailyLimit) || 0;
-              return `
-                <div class="mgr-menu-card ${isSoldOut ? 'is-sold-out' : ''}">
-                  <div class="mgr-menu-top">
-                    <div class="mgr-menu-badges">
-                      <span class="mgr-menu-cat">${escapeHtml(trTerm(m.category || '主餐'))}</span>
-                      ${optCount > 0 ? `<span class="mgr-menu-opt-badge">${optCount} ${t('組客製', 'opts', 'オプション', '옵션')}</span>` : ''}
-                      ${m.soldOutGroup ? `<span class="mgr-menu-group-badge" title="${t('連動售完群組', 'Linked sold-out group')}">${escapeHtml(m.soldOutGroup)}</span>` : ''}
-                      ${isSoldOut ? `<span class="sold-out-ribbon" style="${m.soldOutType === 'PERMANENT' ? 'background:#DC2626;' : 'background:#D97706;'}">${m.soldOutType === 'PERMANENT' ? t('長期缺貨', 'Out of Stock', '長期品切', '장기 품절') : t('本日售完', 'Sold Out Today', '本日完売', '오늘 품절')}</span>` : (m.tag ? `<span data-dish-name="1" class="mgr-menu-tag-badge">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(m.tag) : m.tag))}</span>` : '')}
-                      ${dLimit > 0 ? `<span class="mgr-menu-limit-badge">${t(`限量 ${dLimit} 份`, `Limit ${dLimit}`, `限定${dLimit}`, `한정 ${dLimit}`)}${m.remainingToday !== null && m.remainingToday !== undefined ? ` (${t('剩', 'Left', '残', '잔여')}:${m.remainingToday})` : ''}</span>` : ''}
-                      ${(function () {
-                        const i18nMap = (m.nameI18n && typeof m.nameI18n === 'object') ? m.nameI18n : {};
-                        const langVals = {
-                          en: String(i18nMap.en || m.nameEn || '').trim(),
-                          ja: String(i18nMap.ja || m.nameJa || '').trim(),
-                          ko: String(i18nMap.ko || m.nameKo || '').trim(),
-                          fr: String(i18nMap.fr || '').trim(),
-                          ms: String(i18nMap.ms || '').trim(),
-                          vi: String(i18nMap.vi || '').trim(),
-                          id: String(i18nMap.id || '').trim()
-                        };
-                        const all7 = ['en', 'ja', 'ko', 'fr', 'ms', 'vi', 'id'].every(k => Boolean(langVals[k]));
-                        if (all7) {
-                          const preview = `EN: ${langVals.en} | JA: ${langVals.ja} | KO: ${langVals.ko} | FR: ${langVals.fr} | MS: ${langVals.ms} | VI: ${langVals.vi} | ID: ${langVals.id}`;
-                          return `<span class="mgr-menu-i18n-badge" title="${escapeHtml(preview)}">7 語</span>`;
-                        }
-                        if (langVals.en && langVals.ja && langVals.ko) {
-                          const preview3 = `${langVals.en} / ${langVals.ja} / ${langVals.ko}（尚缺法／馬／越／印，可點上方 AI 一鍵翻譯補齊）`;
-                          return `<span class="mgr-menu-i18n-badge" style="background:#FEF3C7; color:#92400E; border-color:#FDE68A;" title="${escapeHtml(preview3)}">3 語</span>`;
-                        }
-                        return '';
-                      })()}
-                    </div>
-                    <div data-dish-name="1" class="mgr-menu-name">${escapeHtml(trDishName(m))}</div>
-                  </div>
-                  <div class="mgr-menu-bottom">
-                    <div class="mgr-menu-price-wrap">
-                      <span class="mgr-menu-currency">$</span>
-                      <input type="number" value="${m.price}" onchange="updateMenuItemPrice(${idx}, this.value)" class="mgr-menu-price-input">
-                    </div>
-                    <div class="mgr-menu-actions">
-                      <button type="button" onclick="toggleMenuItemSoldOut(${idx})" class="mgr-menu-btn ${isSoldOut ? 'btn-restock' : 'btn-soldout'}">${isSoldOut ? t('上架', 'Restock', '販売再開', '재입고') : t('售罄', 'Sold Out', '売切', '품절')}</button>
-                      ${optCount > 0 ? `<button type="button" onclick="openBatchApplyOptionsModal(${idx})" title="${escapeHtml(t('套用客製選項至其他餐點', 'Apply options to other dishes'))}" class="mgr-menu-btn btn-apply-opts">${t('套用客製', 'Apply Opts', '一括適用', '옵션 적용')}</button>` : ''}
-                      <button type="button" onclick="openMenuEditModal(${idx})" class="mgr-menu-btn btn-edit">${t('編輯', 'Edit', '編集', '수정')}</button>
-                      <button type="button" onclick="deleteMenuItem(${idx})" class="mgr-menu-btn btn-del">${t('刪', 'Del', '削除', '삭제')}</button>
-                    </div>
-                  </div>
+          ${(function () {
+            const curSearch = String(state.merchantMenuSearch || '');
+            const curCat = String(state.merchantMenuCatFilter || '全部');
+            const curStatus = String(state.merchantMenuStatusFilter || 'ALL');
+            const catCounts = {};
+            let soldOutTotal = 0;
+            menusWithOrigIdx.forEach(m => {
+              const c = String(m.category || '主餐').trim() || '主餐';
+              catCounts[c] = (catCounts[c] || 0) + 1;
+              if (m.soldOut) soldOutTotal++;
+            });
+            const catList = Object.keys(catCounts);
+            const activeCat = (curCat === '全部' || catCounts[curCat]) ? curCat : '全部';
+            if (activeCat !== curCat) state.merchantMenuCatFilter = activeCat;
+            return `
+              <div class="settings-section-head" style="margin-bottom:10px;">
+                <h3 class="settings-section-title">${t(`目前架上菜單（共 ${menus.length} 道）`, `Active Menu (${menus.length} items)`, `登録メニュー（全${menus.length}品）`, `현재 메뉴 (총 ${menus.length}개)`)}</h3>
+                <span id="mgrMenuFilteredCount" class="mgr-menu-count-pill"></span>
+              </div>
+
+              <div class="mgr-menu-filter-bar">
+                <div class="mgr-menu-search-wrap">
+                  <input type="search" id="mgrMenuSearchInput" class="select-input mgr-menu-search-input"
+                    placeholder="${escapeHtml(t('搜尋菜名、分類或標籤（例：飯捲、起司、紅茶）...', 'Search dish name, category, or tag...', '料理名・カテゴリ・タグで検索...', '메뉴명, 카테고리, 태그 검색...'))}"
+                    value="${escapeHtml(curSearch)}"
+                    oninput="handleMerchantMenuSearchInput(this.value)">
+                  ${curSearch ? `<button type="button" class="mgr-menu-search-clear" onclick="handleMerchantMenuSearchInput(''); const inp=document.getElementById('mgrMenuSearchInput'); if(inp){inp.value=''; inp.focus();}" aria-label="清除">✕</button>` : ''}
                 </div>
-              `;
-            }).join('')}
-          </div>
+                <div class="mgr-menu-status-seg">
+                  <button type="button" class="mgr-status-btn ${curStatus === 'ALL' ? 'active' : ''}" onclick="setMerchantMenuStatusFilter('ALL')">${t('全部', 'All', 'すべて', '전체')} (${menus.length})</button>
+                  <button type="button" class="mgr-status-btn ${curStatus === 'AVAILABLE' ? 'active' : ''}" onclick="setMerchantMenuStatusFilter('AVAILABLE')">${t('供應中', 'In Stock', '販売中', '판매중')} (${menus.length - soldOutTotal})</button>
+                  <button type="button" class="mgr-status-btn ${curStatus === 'SOLDOUT' ? 'active' : ''}" onclick="setMerchantMenuStatusFilter('SOLDOUT')">${t('已售罄', 'Sold Out', '売切れ', '품절')} (${soldOutTotal})</button>
+                </div>
+              </div>
+
+              <div class="mgr-menu-cat-tabs">
+                <button type="button" class="pos-cat-pill ${activeCat === '全部' ? 'active' : ''}" onclick="setMerchantMenuCatFilter('全部')">
+                  ${t('全部分類', 'All Categories', '全カテゴリ', '전체 카테고리')} (${menus.length})
+                </button>
+                ${catList.map(c => `
+                  <button type="button" class="pos-cat-pill ${activeCat === c ? 'active' : ''}" onclick="setMerchantMenuCatFilter(${escapeJsAttr(c)})">
+                    ${escapeHtml(trTerm(c))} (${catCounts[c]})
+                  </button>
+                `).join('')}
+              </div>
+
+              <div id="mgrMenuListContainer">${renderMerchantMenuFilteredCardsHtml(store, menusWithOrigIdx)}</div>
+            `;
+          })()}
         </div>
       ` : ''}
 

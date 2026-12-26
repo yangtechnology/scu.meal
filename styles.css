@@ -10268,3 +10268,125 @@ body.portal-mode-active .page-container {
   color: #475569;
   font-weight: 750;
 }
+
+/* ==================== 店家後台菜單管理：搜尋、狀態篩選、分類分頁與分組標題 ==================== */
+.mgr-menu-count-pill {
+  font-size: 0.75rem;
+  font-weight: 850;
+  color: #475569;
+  background: #F1F5F9;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.mgr-menu-filter-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.mgr-menu-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 210px;
+}
+.mgr-menu-search-input {
+  width: 100%;
+  padding-right: 32px !important;
+  font-weight: 700;
+}
+.mgr-menu-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: #E2E8F0;
+  color: #475569;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.72rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+.mgr-menu-status-seg {
+  display: inline-flex;
+  gap: 4px;
+  background: #F1F5F9;
+  padding: 3px;
+  border-radius: 10px;
+}
+.mgr-status-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  font-weight: 850;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mgr-status-btn.active {
+  background: #FFFFFF;
+  color: #0F172A;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+.mgr-menu-cat-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+.mgr-menu-cat-section {
+  margin-bottom: 16px;
+}
+.mgr-menu-cat-section:last-child {
+  margin-bottom: 0;
+}
+.mgr-menu-cat-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1.5px solid #E2E8F0;
+  font-size: 0.88rem;
+  color: #0F172A;
+}
+.mgr-menu-cat-bar {
+  width: 4px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--brand);
+  display: inline-block;
+}
+.mgr-menu-cat-meta {
+  margin-left: auto;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #64748B;
+}
+.mgr-menu-empty-box {
+  text-align: center;
+  padding: 28px 14px;
+  background: #F8FAFC;
+  border: 1.5px dashed #CBD5E1;
+  border-radius: 14px;
+}
+.ticket-translated-note-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #EEF2FF;
+  border: 1px solid #C7D2FE;
+  color: #3730A3;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 850;
+  margin-top: 6px;
+}
