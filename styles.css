@@ -9750,3 +9750,149 @@ body.portal-mode-active .page-container {
 .group-more-toggle:hover {
   color: #0F172A;
 }
+
+/* 跨日日期時間選擇器、個人炸物裝袋、+1跟點、餐點彙總與收款追蹤 */
+.group-datetime-box {
+  margin-top: 8px;
+  padding: 10px 11px;
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.group-datetime-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 8px;
+}
+.group-fried-row {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.group-fried-row.needs-choice {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+}
+.group-fried-label {
+  font-size: 0.76rem;
+  font-weight: 850;
+  color: #9A3412;
+}
+.group-fried-row.needs-choice .group-fried-label {
+  color: #B91C1C;
+}
+.group-fried-btns {
+  display: inline-flex;
+  gap: 5px;
+}
+.group-fried-btn {
+  border: 1px solid #FDBA74;
+  background: #FFFFFF;
+  color: #9A3412;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 850;
+  cursor: pointer;
+}
+.group-fried-btn.active {
+  border-color: #FF5A1F;
+  background: #FF5A1F;
+  color: #FFFFFF;
+}
+.group-view-tabs {
+  display: inline-flex;
+  background: #F1F5F9;
+  padding: 3px;
+  border-radius: 999px;
+  gap: 2px;
+}
+.group-view-tab {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 850;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.group-view-tab.active {
+  background: #FFFFFF;
+  color: #0F172A;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+.group-plusone-btn {
+  border: 1px solid #FDBA74;
+  background: #FFF7ED;
+  color: #C2410C;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.group-plusone-btn:hover {
+  background: #FF5A1F;
+  border-color: #FF5A1F;
+  color: #FFFFFF;
+}
+.group-note-btn {
+  border: none;
+  background: transparent;
+  color: #64748B;
+  font-size: 0.74rem;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.group-note-btn:hover {
+  color: #0F172A;
+}
+.group-paid-btn {
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #475569;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 850;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.group-paid-btn.paid {
+  border-color: #10B981;
+  background: #DCFCE7;
+  color: #15803D;
+}
+.group-agg-card {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 10px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.group-agg-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #F1F5F9;
+}
+.group-agg-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
