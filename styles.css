@@ -9243,21 +9243,34 @@ body.portal-mode-active .page-container {
   color: #FFFFFF;
 }
 
-/* Bottom Sheet 風格彈窗（與 MealFlow 購物車完全同款質感） */
+/* Bottom Sheet 風格彈窗（手機底部滑出，電腦版置中卡片） */
+#groupOrderModal.modal-overlay.bottom-sheet {
+  align-items: flex-end;
+  padding: 0;
+}
+@media (min-width: 640px) {
+  #groupOrderModal.modal-overlay.bottom-sheet {
+    align-items: center;
+    padding: 20px;
+  }
+  #groupOrderModal .group-sheet-handle {
+    display: none;
+  }
+  #groupOrderModal.modal-overlay.bottom-sheet .modal-card.group-modal-card {
+    border-radius: 22px;
+    max-width: 520px;
+    max-height: 86dvh;
+  }
+}
 .group-modal-card {
-  max-width: 500px;
+  max-width: 520px;
   width: 100%;
-  max-height: 88vh;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
   background: #FFFFFF;
   border-radius: 22px 22px 0 0;
   overflow: hidden;
-}
-@media (min-width: 640px) {
-  .group-modal-card {
-    border-radius: 22px;
-  }
 }
 .group-sheet-handle {
   width: 38px;
@@ -9590,4 +9603,150 @@ body.portal-mode-active .page-container {
 }
 .group-link-btn.danger {
   color: #DC2626;
+}
+
+/* 截止時間快捷選單、即時倒數與主揪公告 */
+.group-deadline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.group-chip-btn {
+  border: 1.5px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #334155;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 850;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.group-chip-btn:hover {
+  border-color: #FDBA74;
+  background: #FFF7ED;
+  color: #C2410C;
+}
+.group-chip-btn.active {
+  border-color: #FF5A1F;
+  background: #FF5A1F;
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(255, 90, 31, 0.22);
+}
+.group-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.group-quick-chip {
+  border: 1px dashed #CBD5E1;
+  background: #F8FAFC;
+  color: #475569;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.group-quick-chip:hover {
+  border-color: #FDBA74;
+  background: #FFF7ED;
+  color: #C2410C;
+}
+.group-countdown-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #FFF7ED;
+  border: 1.5px solid #FED7AA;
+  color: #9A3412;
+  font-size: 0.8rem;
+  font-weight: 850;
+}
+.group-countdown-bar.expired {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #B91C1C;
+}
+.group-host-msg-card {
+  background: #FFFBEB;
+  border: 1.5px solid #FDE68A;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.group-host-msg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: #B45309;
+}
+.group-host-msg-body {
+  font-size: 0.84rem;
+  font-weight: 750;
+  color: #78350F;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.group-host-msg-empty {
+  border: 1.5px dashed #CBD5E1;
+  background: #F8FAFC;
+  color: #64748B;
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+.group-host-msg-empty:hover {
+  border-color: #FDBA74;
+  background: #FFF7ED;
+  color: #C2410C;
+}
+.group-edit-panel {
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.group-other-store-banner {
+  background: #FFF7ED;
+  border: 1.5px solid #FDBA74;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.group-more-toggle {
+  border: none;
+  background: transparent;
+  color: #64748B;
+  font-size: 0.78rem;
+  font-weight: 850;
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  align-self: flex-start;
+}
+.group-more-toggle:hover {
+  color: #0F172A;
 }
