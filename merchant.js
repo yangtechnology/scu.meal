@@ -610,12 +610,12 @@ async function toggleCurrentStoreOpenStatus() {
       enrichStoresAndAi();
       saveLocalStores(state.stores);
       renderMerchantView();
-      showToast(`營業狀態切換失敗已還原：${(data && data.message) || '權限不足或伺服器拒絕'}`);
+      showToast(`接單狀態切換失敗已還原：${(data && data.message) || '權限不足或伺服器拒絕'}`);
       return;
     }
-    showToast(store.isOpen ? `「${store.name}」已恢復正常營業！` : `「${store.name}」已設為暫停營業（已全面停止現場點餐與預訂）`);
+    showToast(store.isOpen ? `「${store.name}」已切換為「允許接單」（營業時段供餐，其餘時段開放預約）` : `「${store.name}」已設為「暫停接單」（已全面停止現場點餐與預訂）`);
   } catch (e) {
-    showToast(store.isOpen ? `網路暫時離線，「${store.name}」已先於本機設為營業中` : `網路暫時離線，「${store.name}」已先於本機設為暫停營業`);
+    showToast(store.isOpen ? `網路暫時離線，「${store.name}」已先於本機設為允許接單` : `網路暫時離線，「${store.name}」已先於本機設為暫停接單`);
   }
 }
 
@@ -973,12 +973,12 @@ function renderMerchantView() {
     openToggleBtn.className = 'store-status-toggle ' + (isOpen ? '' : 'closed');
     if (isMobileCompact) {
       openToggleBtn.innerHTML = isOpen
-        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('營業中', 'Open', '営業中', '영업 중')}`
-        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停營業', 'Paused', '休止中', '중지됨')}`;
+        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('允許接單', 'Accepting', '受付中', '주문 허용')}`
+        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停接單', 'Paused', '受付停止', '주문 중지')}`;
     } else {
       openToggleBtn.innerHTML = isOpen
-        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('營業中 (點此切換)', 'Open (Tap to Pause)', '営業中 (切替)', '영업 중 (전환)')}`
-        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停營業 (點此恢復)', 'Paused (Tap to Open)', '準備中 (再開)', '휴식 중 (재개)')}`;
+        ? `${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}${t('允許接單 (點此切換)', 'Accepting Orders (Tap to Pause)', '受付中 (切替)', '주문 허용 (전환)')}`
+        : `${typeof mfStatusDot === 'function' ? mfStatusDot('red') : ''}${t('暫停接單 (點此恢復)', 'Orders Paused (Tap to Resume)', '受付停止 (再開)', '주문 중지 (재개)')}`;
     }
   }
 
@@ -10076,10 +10076,10 @@ function renderMerchantSettingsPanel(store) {
 
           <div class="settings-form-grid" style="margin-bottom:14px;">
             <div>
-              <label class="field-label">${t('今日營業狀態', 'Store Status', '営業状態', '영업 상태')}</label>
+              <label class="field-label">${t('線上／預約接單開關', 'Order Acceptance Switch', '注文受付スイッチ', '주문 접수 스위치')}</label>
               <select id="cfgStoreIsOpen" class="select-input">
-                <option value="true" ${store.isOpen !== false ? 'selected' : ''}>${t('正常營業中', 'Open', '通常営業中', '정상 영업 중')}</option>
-                <option value="false" ${store.isOpen === false ? 'selected' : ''}>${t('暫停營業（停止接單與預訂）', 'Paused (Stops All Orders)', '営業休止（全注文停止）', '영업 중지 (모든 주문 중단)')}</option>
+                <option value="true" ${store.isOpen !== false ? 'selected' : ''}>${t('允許接單（營業時段即時出餐，非營業時段可預約）', 'Accepting Orders (Live during hours, pre-order off-hours)', '注文受付中（営業時間内即時・時間外予約可）', '주문 허용 (영업시간 즉시·시간 외 예약 가능)')}</option>
+                <option value="false" ${store.isOpen === false ? 'selected' : ''}>${t('暫停接單（全面停止現場點餐與預訂）', 'Paused (Stops All Orders & Pre-orders)', '受付停止（全注文・予約停止）', '주문 중지 (모든 주문 및 예약 중단)')}</option>
               </select>
             </div>
             <div>
@@ -10708,6 +10708,18 @@ function renderMerchantSettingsPanel(store) {
                   </div>
                 </div>
               `}
+              ${(function () {
+                const cbUrl = (typeof getCanonicalLineOAuthRedirectUri === 'function' && getCanonicalLineOAuthRedirectUri()) || 'https://mealflow-scu.yangtechnology.com/order/';
+                return `
+                  <div style="margin-top:10px; padding:9px 11px; background:#F0FDF4; border:1px dashed #86EFAC; border-radius:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <div style="min-width:0; flex:1;">
+                      <div style="font-size:0.72rem; font-weight:900; color:#166534;">${t('LINE Developers 必填 Callback URL（若跳 400 Invalid redirect_uri 請貼入）', 'LINE Developers Callback URL')}</div>
+                      <code style="font-size:0.74rem; color:#0F172A; word-break:break-all;">${escapeHtml(cbUrl)}</code>
+                    </div>
+                    <button type="button" class="filter-chip" data-no-spinner="1" style="font-size:0.74rem; padding:4px 10px;" onclick="copyTextToClipboardSafe(${escapeJsAttr(cbUrl)}, '已複製 LINE Callback URL！請貼到 LINE Developers → LINE Login → Callback URL')">📋 ${t('複製網址', 'Copy')}</button>
+                  </div>
+                `;
+              })()}
             </div>
 
             <div class="settings-subbox" style="margin-bottom:14px;">

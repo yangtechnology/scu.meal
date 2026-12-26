@@ -457,8 +457,8 @@ function getStoreBusinessHoursStatus(store) {
       canOrderNow: false,
       canPreOrder: false,
       reasonCode: 'MANUAL_CLOSED',
-      statusLabel: t('本店目前暫停營業中（暫停點餐與預訂）', 'Temporarily paused (Ordering & pre-orders unavailable)', '現在営業休止中（注文・予約停止）', '임시 영업 중지 (주문 및 예약 불가)'),
-      shortPillText: t('暫停營業', 'Paused', '営業休止', '영업 중지')
+      statusLabel: t('本店目前暫停接單（暫停點餐與預訂）', 'Temporarily not accepting orders', '現在注文受付停止中（注文・予約停止）', '임시 주문 중지 (주문 및 예약 불가)'),
+      shortPillText: t('暫停接單', 'Orders Paused', '受付停止', '주문 중지')
     };
   }
   const now = getTaipeiDateObj();
@@ -3093,14 +3093,28 @@ function closeLineBindModal() {
   if (modal) modal.classList.remove('open');
 }
 
+function getCanonicalLineOAuthRedirectUri() {
+  if (typeof window === 'undefined' || !window.location) return 'https://mealflow-scu.yangtechnology.com/order/';
+  if (window.location.protocol === 'file:') return '';
+  let baseRoot = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : '/';
+  if (!baseRoot.startsWith('/')) baseRoot = '/' + baseRoot;
+  if (!baseRoot.endsWith('/')) baseRoot += '/';
+  return `${window.location.origin}${baseRoot}order/`;
+}
+
 function startLineOAuthLogin() {
+  if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
+    showToast(t('本機檔案預覽無法使用 LINE 授權，請透過正式網址開啟後再綁定！', 'LINE Login is not supported on local file:// preview. Please use the live HTTPS URL.'));
+    return;
+  }
   const activeStore = state.stores.find(s => s.id === (state.selectedStoreId || state.merchantStoreId));
   const useCustom = Boolean(activeStore && activeStore.useCustomLineOa && activeStore.customLineClientId);
   const clientId = useCustom
     ? activeStore.customLineClientId.trim()
     : (state.lineProfile.customClientId || DEFAULT_LINE_CLIENT_ID);
 
-  const redirectUri = window.location.origin + window.location.pathname;
+  // 統一正規化為 .../order/（去除 index.html、補齊結尾斜線、跨 / 與 /order/ 一致），避免 LINE Developers Callback URL 不符導致 400
+  const redirectUri = getCanonicalLineOAuthRedirectUri() || (window.location.origin + window.location.pathname);
   const storeState = activeStore ? activeStore.id : 'SYSTEM';
   const csrfNonce = (typeof crypto !== 'undefined' && crypto.getRandomValues)
     ? Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('')
@@ -3135,7 +3149,7 @@ async function checkLineOAuthCallbackOnLoad() {
     return;
   }
   try { sessionStorage.removeItem('mealflow_line_oauth_nonce'); } catch (e) {}
-  const redirectUri = sessionStorage.getItem('mealflow_line_oauth_redirect') || (window.location.origin + window.location.pathname);
+  const redirectUri = sessionStorage.getItem('mealflow_line_oauth_redirect') || getCanonicalLineOAuthRedirectUri() || (window.location.origin + window.location.pathname);
 
   showToast('正在完成 LINE 帳號授權綁定...');
   try {
@@ -3157,6 +3171,9 @@ async function checkLineOAuthCallbackOnLoad() {
       state.lineProfile.lineDisplayName = data.displayName || 'LINE 用戶';
       saveLineProfile(state.lineProfile);
       syncMemberProfileFromCloud(true);
+      if (storeIdFromState && storeIdFromState !== 'SYSTEM' && state.stores.some(s => s.id === storeIdFromState)) {
+        state.selectedStoreId = storeIdFromState;
+      }
       applyRouteView();
       showToast(`${t(`LINE 綁定成功！歡迎 ${state.lineProfile.lineDisplayName}`, `LINE linked! Welcome ${state.lineProfile.lineDisplayName}`, `LINE連携完了！ようこそ ${state.lineProfile.lineDisplayName}`, `LINE 연동 완료! 환영합니다 ${state.lineProfile.lineDisplayName}`)}`);
     } else {
@@ -3168,6 +3185,9 @@ async function checkLineOAuthCallbackOnLoad() {
     params.delete('code');
     params.delete('state');
     params.delete('friendship_status_changed');
+    if (storeIdFromState && storeIdFromState !== 'SYSTEM' && !params.get('store')) {
+      params.set('store', storeIdFromState);
+    }
     const cleanSearch = params.toString();
     const cleanUrl = window.location.pathname + (cleanSearch ? '?' + cleanSearch : '');
     window.history.replaceState({}, '', cleanUrl);
@@ -3633,7 +3653,7 @@ function ensureSharedModalsMounted() {
   if (!document.getElementById('aiConciergeModal')) {
     const mimiAvatarSrc = getMimiAvatarUrl();
     document.body.insertAdjacentHTML('beforeend', `
-      <div id="aiConciergeModal" class="modal-overlay bottom-sheet" onclick="if(event.target===this) closeAiConciergeModal()">
+      <div id="aiConciergeModal" class="modal-overlay bottom-sheet mimi-chat-overlay" onclick="if(event.target===this) closeAiConciergeModal()">
         <div class="modal-card mimi-chat-modal-card">
           <div class="mimi-chat-header">
             <div class="mimi-chat-header-left">
@@ -3646,26 +3666,26 @@ function ensureSharedModalsMounted() {
                   <h3 class="mimi-chat-name">小咪</h3>
                   <span class="mimi-ai-badge">MealFlow AI</span>
                 </div>
-                <div class="mimi-chat-status">● 在線中 · 你的 MealFlow 專屬點餐小管家</div>
+                <div class="mimi-chat-status">● 在線中 · MealFlow 點餐小管家</div>
               </div>
             </div>
             <div class="mimi-chat-header-actions">
-              <button type="button" class="mimi-header-icon-btn" onclick="clearAiChatHistory()" title="清空對話">🗑️</button>
-              <button type="button" class="mimi-header-icon-btn" onclick="closeAiConciergeModal()" aria-label="關閉">✕</button>
+              <button type="button" class="mimi-header-icon-btn" data-no-spinner="1" onclick="clearAiChatHistory()" title="清空對話">🗑️</button>
+              <button type="button" class="mimi-header-icon-btn" data-no-spinner="1" onclick="closeAiConciergeModal()" aria-label="關閉">✕</button>
             </div>
           </div>
           <div id="aiConciergeResponse" class="mimi-chat-body"></div>
           <div class="mimi-composer-wrap">
             <div class="mimi-quick-chips">
-              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('WHO')">🐾 你是誰？</button>
-              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('FAST')">⚡ 10分鐘內快取</button>
-              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('BUDGET')">💰 100元內超值</button>
-              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('PROTEIN')">🥩 高蛋白大份量</button>
-              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('SPICY')">🌶️ 辣味免排隊</button>
+              <button type="button" class="mimi-quick-chip" data-no-spinner="1" onclick="askAiConciergePreset('WHO')">🐾 你是誰？</button>
+              <button type="button" class="mimi-quick-chip" data-no-spinner="1" onclick="askAiConciergePreset('FAST')">⚡ 10分鐘內快取</button>
+              <button type="button" class="mimi-quick-chip" data-no-spinner="1" onclick="askAiConciergePreset('BUDGET')">💰 100元內超值</button>
+              <button type="button" class="mimi-quick-chip" data-no-spinner="1" onclick="askAiConciergePreset('PROTEIN')">🥩 高蛋白大份量</button>
+              <button type="button" class="mimi-quick-chip" data-no-spinner="1" onclick="askAiConciergePreset('SPICY')">🌶️ 辣味免排隊</button>
             </div>
             <div class="mimi-composer-bar">
-              <input type="text" id="aiUserQueryInput" class="mimi-composer-input" placeholder="傳訊息給小咪..." onkeydown="if(event.key==='Enter') askAiConcierge()">
-              <button type="button" class="mimi-send-btn" onclick="askAiConcierge()" aria-label="發送">➤</button>
+              <input type="text" id="aiUserQueryInput" class="mimi-composer-input" enterkeyhint="send" autocomplete="off" placeholder="傳訊息給小咪..." onfocus="handleMimiInputFocus()" onblur="handleMimiInputBlur()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); askAiConcierge(); }">
+              <button type="button" id="mimiSendBtn" class="mimi-send-btn" data-no-spinner="1" onclick="askAiConcierge()" aria-label="發送">➤</button>
             </div>
           </div>
         </div>
@@ -3715,18 +3735,102 @@ function getMimiAvatarUrl() {
   return `${base}mimi-avatar.jpg`;
 }
 
+let __mfMimiViewportBound = false;
+let __mfMimiInputFocused = false;
+let __mfMimiBaseInnerH = 0;
+
+function syncMimiModalViewport() {
+  const modal = document.getElementById('aiConciergeModal');
+  if (!modal || !modal.classList.contains('open')) return;
+  const vv = (typeof window !== 'undefined' && window.visualViewport) ? window.visualViewport : null;
+  const layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 0;
+  if (!__mfMimiBaseInnerH || layoutH > __mfMimiBaseInnerH) __mfMimiBaseInnerH = layoutH;
+
+  if (vv) {
+    const vvH = Math.round(vv.height);
+    const vvTop = Math.max(0, Math.round(vv.offsetTop));
+    const kbdShrink = Math.max(layoutH - vvH, __mfMimiBaseInnerH - vvH);
+    const isKbdOpen = kbdShrink > 110 || (__mfMimiInputFocused && vvH < __mfMimiBaseInnerH - 60);
+    modal.style.top = `${vvTop}px`;
+    modal.style.height = `${vvH}px`;
+    modal.style.bottom = 'auto';
+    modal.classList.toggle('mimi-kbd-open', isKbdOpen);
+  } else {
+    modal.classList.toggle('mimi-kbd-open', Boolean(__mfMimiInputFocused && window.innerWidth <= 768));
+  }
+
+  const respBox = document.getElementById('aiConciergeResponse');
+  if (respBox) {
+    respBox.scrollTop = respBox.scrollHeight;
+  }
+}
+
+function handleMimiInputFocus() {
+  __mfMimiInputFocused = true;
+  syncMimiModalViewport();
+  setTimeout(syncMimiModalViewport, 120);
+  setTimeout(syncMimiModalViewport, 320);
+}
+
+function handleMimiInputBlur() {
+  __mfMimiInputFocused = false;
+  setTimeout(() => {
+    if (!__mfMimiInputFocused) syncMimiModalViewport();
+  }, 150);
+}
+
+function attachMimiViewportListeners() {
+  if (__mfMimiViewportBound || typeof window === 'undefined') return;
+  __mfMimiViewportBound = true;
+  __mfMimiBaseInnerH = window.innerHeight || 0;
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncMimiModalViewport);
+    window.visualViewport.addEventListener('scroll', syncMimiModalViewport);
+  }
+  window.addEventListener('resize', syncMimiModalViewport);
+}
+
+function detachMimiViewportListeners() {
+  __mfMimiInputFocused = false;
+  if (__mfMimiViewportBound && typeof window !== 'undefined') {
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', syncMimiModalViewport);
+      window.visualViewport.removeEventListener('scroll', syncMimiModalViewport);
+    }
+    window.removeEventListener('resize', syncMimiModalViewport);
+    __mfMimiViewportBound = false;
+  }
+  const modal = document.getElementById('aiConciergeModal');
+  if (modal) {
+    modal.style.top = '';
+    modal.style.height = '';
+    modal.style.bottom = '';
+    modal.classList.remove('mimi-kbd-open');
+  }
+}
+
 // ==================== MealFlow 專屬品牌對話框系統（全面取代原生 prompt / confirm） ====================
 function openAiConciergeModal() {
   ensureSharedModalsMounted();
+  if (!state.aiChatWelcomeTime) state.aiChatWelcomeTime = getTaipeiTimeHHMM();
   renderAiChatRoom(false);
   const modal = document.getElementById('aiConciergeModal');
   modal?.classList.add('open');
   if (modal && state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(modal);
-  setTimeout(() => document.getElementById('aiUserQueryInput')?.focus(), 100);
+  attachMimiViewportListeners();
+  syncMimiModalViewport();
+  if (typeof updateBodyScrollLock === 'function') updateBodyScrollLock();
+  if (typeof window !== 'undefined' && window.innerWidth > 768) {
+    setTimeout(() => document.getElementById('aiUserQueryInput')?.focus(), 100);
+  }
 }
 
 function closeAiConciergeModal() {
+  const inp = document.getElementById('aiUserQueryInput');
+  if (inp && typeof inp.blur === 'function') inp.blur();
   document.getElementById('aiConciergeModal')?.classList.remove('open');
+  detachMimiViewportListeners();
+  if (typeof updateBodyScrollLock === 'function') updateBodyScrollLock();
 }
 
 function openCrossDeviceLookupModal() {
@@ -4377,6 +4481,35 @@ function isRapidTapButton(btn) {
     btn.classList.contains('menu-cat-pill');
 }
 
+function isNoAutoSpinnerButton(btn) {
+  if (!btn || !btn.classList) return true;
+  if (isRapidTapButton(btn)) return true;
+  if (btn.dataset && btn.dataset.noSpinner === '1') return true;
+  if (
+    btn.classList.contains('store-rail-btn') ||
+    btn.classList.contains('mimi-send-btn') ||
+    btn.classList.contains('mimi-quick-chip') ||
+    btn.classList.contains('mimi-header-icon-btn') ||
+    btn.classList.contains('mimi-dish-order-btn') ||
+    btn.classList.contains('mimi-alt-pill') ||
+    btn.classList.contains('pos-cat-pill') ||
+    btn.classList.contains('filter-chip') ||
+    btn.classList.contains('kds-tab-btn') ||
+    btn.classList.contains('campus-btn') ||
+    btn.classList.contains('group-entry-tab') ||
+    btn.classList.contains('group-view-tab') ||
+    btn.classList.contains('group-chip-btn') ||
+    btn.classList.contains('group-quick-chip') ||
+    btn.classList.contains('mgr-status-btn')
+  ) {
+    return true;
+  }
+  if (btn.closest && btn.closest('.store-left-rail, .mimi-chat-modal-card, .settings-subtabs-pills')) {
+    return true;
+  }
+  return false;
+}
+
 function setButtonBusy(btn, isBusy, busyLabel) {
   if (!btn || btn.nodeType !== 1) return;
   const prevTimer = __mfButtonBusyTimers.get(btn);
@@ -4489,10 +4622,10 @@ function initGlobalButtonFeedbackEngine() {
     __mfLastActiveClickTs = Date.now();
   }, true);
 
-  // 3. Bubble 階段（於目標 onclick 已確實啟動之後才觸發）：若目標是未自行管理轉圈的 async 函式，自動補上即時轉圈視覺回饋
+  // 3. Bubble 階段（於目標 onclick 已確實啟動之後才觸發）：若目標是未自行管理轉圈的 async 函式，自動補上即時轉圈視覺回饋（排除分頁導覽列、聊天室發送鈕與快速切換按鈕）
   document.addEventListener('click', (evt) => {
     const btn = evt.target && evt.target.closest ? evt.target.closest('button, .sync-status') : null;
-    if (!btn || isRapidTapButton(btn)) return;
+    if (!btn || isNoAutoSpinnerButton(btn)) return;
     if (btn.dataset.busy === '1' || btn.disabled) return;
     const onclickCode = btn.getAttribute ? (btn.getAttribute('onclick') || '') : '';
     const fnMatch = onclickCode.match(/\b([A-Za-z_$][\w$]*)\s*\(/);
@@ -5437,6 +5570,7 @@ function updateBodyScrollLock() {
   document.body.classList.toggle('merchant-mobile-compact', isMobileCompact);
   document.body.classList.toggle('merchant-unlocked', Boolean(state.routeMode === 'store' && state.isMerchantUnlocked));
   document.body.classList.toggle('pos-no-scroll', state.routeMode === 'store' && state.isMerchantUnlocked && state.storeTabMode === 'pos' && !isMobileCompact);
+  document.body.classList.toggle('mimi-chat-open', Boolean(document.getElementById('aiConciergeModal')?.classList.contains('open')));
   const isXpActive = Boolean(state.xpMode && state.routeMode === 'store');
   const isXp2Active = Boolean(state.xp2Mode && state.routeMode === 'store');
   document.body.classList.toggle('xp-mode', isXpActive);
@@ -5464,7 +5598,7 @@ function ensureHeaderExtraControls() {
   if (storeControls && !document.getElementById('headerStoreOpenToggleBtn')) {
     storeControls.insertAdjacentHTML('afterbegin', `
       <button type="button" id="headerStoreOpenToggleBtn" class="store-status-toggle" onclick="toggleCurrentStoreOpenStatus()">
-        ${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}營業中
+        ${typeof mfStatusDot === 'function' ? mfStatusDot('green') : ''}允許接單
       </button>
     `);
   }
@@ -6741,7 +6875,7 @@ function adjustSimpleItemInCart(itemId, delta, evt) {
     }
   }
   if (delta > 0 && (store.isOpen === false || store.canPreOrder === false)) {
-    showToast(t('本店目前暫停營業中，暫停現場點餐與預訂服務', 'Store is currently paused. Ordering & pre-orders unavailable.', '現在営業休止中のため注文・予約できません', '현재 영업 중지 상태입니다 (주문・예약 불가)'));
+    showToast(t('本店目前暫停接單，暫停現場點餐與預訂服務', 'Store is currently not accepting orders.', '現在注文受付停止中のため注文・予約できません', '현재 주문 중지 상태입니다 (주문・예약 불가)'));
     return;
   }
   const item = (store.menus || []).find(m => String(m.id) === String(itemId));
@@ -6935,7 +7069,7 @@ function renderStoreDirectoryList() {
     const isStorePaused = s.isOpen === false || liveBiz.canPreOrder === false;
     if (isStorePaused) {
       waitClass = 'wait-paused';
-      waitText = liveBiz.shortPillText || t('暫停營業', 'Paused', '営業休止', '영업 중지');
+      waitText = liveBiz.shortPillText || t('暫停接單', 'Orders Paused', '受付停止', '주문 중지');
       barColor = '#EF4444';
     } else if (liveBiz.canOrderNow === false) {
       waitClass = 'wait-closed';
@@ -7284,7 +7418,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
         </div>
         <div class="wait-pill-group">
           <span class="wait-pill ${isStorePausedBanner ? 'wait-paused' : (liveStoreBiz.canOrderNow === false ? 'wait-closed' : store.loadState === 'FULL' ? 'wait-full' : store.loadState === 'MODERATE' ? 'wait-mod' : 'wait-free')}">
-            ${isStorePausedBanner ? escapeHtml(liveStoreBiz.shortPillText || t('暫停營業', 'Paused', '営業休止', '영업 중지')) : (liveStoreBiz.canOrderNow === false ? escapeHtml(liveStoreBiz.shortPillText || t('今日已打烊 (可預訂)', 'Closed (Pre-order)', '営業終了 (予約可)', '영업 종료 (예약 가능)')) : t(`約 ${store.avgPrepMinutes} 分取餐`, `Est. ${store.avgPrepMinutes}m`, `約${store.avgPrepMinutes}分`, `약 ${store.avgPrepMinutes}분`))}
+            ${isStorePausedBanner ? escapeHtml(liveStoreBiz.shortPillText || t('暫停接單', 'Orders Paused', '受付停止', '주문 중지')) : (liveStoreBiz.canOrderNow === false ? escapeHtml(liveStoreBiz.shortPillText || t('今日已打烊 (可預訂)', 'Closed (Pre-order)', '営業終了 (予約可)', '영업 종료 (예약 가능)')) : t(`約 ${store.avgPrepMinutes} 分取餐`, `Est. ${store.avgPrepMinutes}m`, `約${store.avgPrepMinutes}分`, `약 ${store.avgPrepMinutes}분`))}
           </span>
           ${(!isStorePausedBanner && liveStoreBiz.canOrderNow !== false) ? `
             <button type="button" class="prep-explain-trigger ${state.prepExplainOpenStoreId === store.id ? 'open' : ''}" aria-expanded="${state.prepExplainOpenStoreId === store.id ? 'true' : 'false'}" onclick="togglePrepExplainPanel(${escapeJsAttr(store.id)})">
@@ -7359,7 +7493,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
 
       ${isStorePausedBanner ? `
         <div class="store-paused-blocker" style="margin-top:10px;">
- ${escapeHtml(liveStoreBiz.statusLabel || t('本店目前暫停營業中（暫停現場點餐與預訂服務），僅供瀏覽菜單。', 'Store is temporarily paused. Ordering and pre-orders are disabled; menu is browse-only.', '現在一時営業休止中です（注文・予約不可、メニュー閲覧のみ）。', '현재 임시 영업 중지 상태입니다 (주문・예약 불가, 메뉴 열람만 가능).'))}
+ ${escapeHtml(liveStoreBiz.statusLabel || t('本店目前暫停接單（暫停現場點餐與預訂服務），僅供瀏覽菜單。', 'Store is not accepting orders right now; menu is browse-only.', '現在注文受付停止中です（注文・予約不可、メニュー閲覧のみ）。', '현재 주문 중지 상태입니다 (주문・예약 불가, 메뉴 열람만 가능).'))}
         </div>
       ` : (liveStoreBiz.canOrderNow === false ? `
         <div style="margin-top:10px; background:#EEF2FF; border:1px solid #C7D2FE; color:#312E81; padding:8px 12px; border-radius:10px; font-size:0.78rem; font-weight:800;">
@@ -7462,7 +7596,7 @@ function handleMenuItemClick(itemId, isPos = false, addSource = '') {
   if (!store) return;
 
   if (!isPos && (store.isOpen === false || store.canPreOrder === false)) {
-    showToast(t('本店目前暫停營業中，暫停現場點餐與預訂服務', 'Store is currently paused. Ordering & pre-orders unavailable.', '現在営業休止中のため注文・予約できません', '현재 영업 중지 상태입니다 (주문・예약 불가)'));
+    showToast(t('本店目前暫停接單，暫停現場點餐與預訂服務', 'Store is currently not accepting orders.', '現在注文受付停止中のため注文・予約できません', '현재 주문 중지 상태입니다 (주문・예약 불가)'));
     return;
   }
   if (!isPos && typeof canStudentModifyCartInGroup === 'function') {
@@ -9099,7 +9233,7 @@ function updateCartUI() {
 
   const pausedBannerHtml = isStorePausedCart ? `
     <div class="store-paused-blocker" style="margin-bottom:10px;">
- ${t('本店目前暫停營業中，暫時無法點餐或預訂。', 'This store is currently paused.')}
+ ${t('本店目前暫停接單，暫時無法點餐或預訂。', 'This store is not accepting orders right now.')}
     </div>
   ` : '';
 
@@ -9344,7 +9478,7 @@ function updateCartUI() {
         </div>
         <button type="button" class="btn-tip-action cart-btn-next" ${isStorePausedCart ? 'disabled' : ''} onclick="setCartStep(2)">
           ${isStorePausedCart
-            ? t('本店暫停營業中', 'Store Paused', '営業休止中', '영업 중지 중')
+            ? t('本店暫停接單', 'Orders Paused', '受付停止中', '주문 중지 중')
             : t('下一步 · 去結帳 ➔', 'Next · Checkout ➔', '次へ · お会計 ➔', '다음 · 결제하기 ➔')}
         </button>
       `;
@@ -9372,7 +9506,7 @@ function updateCartUI() {
         <div class="cart-seg-row">
           <button type="button" class="cart-seg-btn ${!isStorePausedCart && state.checkoutTimeMode === 'NOW' ? 'active' : ''}" ${(isStorePausedCart || (store && store.canOrderNow === false)) ? 'disabled' : ''} onclick="setCheckoutMode('checkoutTimeMode', 'NOW')">
             ${isStorePausedCart
-              ? t('暫停營業', 'Paused')
+              ? t('暫停接單', 'Orders Paused')
               : (store && store.canOrderNow === false
                 ? escapeHtml(getStoreBusinessHoursStatus(store).shortPillText || t('今日已打烊', 'Closed'))
                 : `${ic2('clock')} ${t(`立即製作（約 ${store ? store.avgPrepMinutes : 5} 分）`, `Now (~${store ? store.avgPrepMinutes : 5}m)`, `今すぐ (約${store ? store.avgPrepMinutes : 5}分)`, `바로 조리 (약 ${store ? store.avgPrepMinutes : 5}분)`)}`)}
@@ -9566,7 +9700,7 @@ function updateCartUI() {
       const submitBtnLabel = state.isStudentSubmittingOrder
         ? t('訂單傳送中...', 'Submitting...', '送信中...', '전송 중...')
         : (isStorePausedCart
-          ? t('暫停營業中', 'Store Paused', '営業休止中', '영업 중지 중')
+          ? t('暫停接單中', 'Orders Paused', '受付停止中', '주문 중지 중')
           : `${t('確認送出訂單', 'Place Order', '注文を確定', '주문하기')} · NT$ ${finalTotal}`);
       footerEl.innerHTML = `
         <div class="cart-footer-step2">
@@ -9644,7 +9778,7 @@ async function submitStudentCartOrder() {
     }
 
     if (store.isOpen === false || store.canPreOrder === false) {
-      state.checkoutErrorBannerMsg = `「${store.name}」目前為暫停營業狀態，暫停現場點餐與預訂。`;
+      state.checkoutErrorBannerMsg = `「${store.name}」目前為暫停接單狀態，暫停現場點餐與預訂。`;
       unlockSubmitBtnOnError();
       updateCartUI();
       return;
@@ -9903,14 +10037,23 @@ function askAiConciergePreset(presetKey) {
 }
 
 async function askAiConcierge(presetQuery) {
+  if (state.aiChatSending) return;
   const inputEl = document.getElementById('aiUserQueryInput');
   const query = (presetQuery || (inputEl ? inputEl.value.trim() : '')).trim();
   if (!query) {
     showToast(`${t('請輸入想問小咪的話，或點下方快捷問題！', 'Type a message to Mimi or tap a quick prompt!', 'ミミへのメッセージを入力するか下のタグを選んでね！', '미미에게 보낼 메시지를 입력하거나 아래 태그를 눌러 주세요!')}`);
-    inputEl?.focus();
     return;
   }
   if (inputEl) inputEl.value = '';
+  state.aiChatSending = true;
+  const sendBtn = document.getElementById('mimiSendBtn');
+  if (sendBtn) sendBtn.classList.add('is-sending');
+
+  const finishMimiSend = () => {
+    state.aiChatSending = false;
+    const sb = document.getElementById('mimiSendBtn');
+    if (sb) sb.classList.remove('is-sending');
+  };
 
   const recentHistory = state.aiChatMessages.slice(-6).map(m => ({
     role: m.role === 'user' ? 'user' : 'assistant',
@@ -9924,7 +10067,7 @@ async function askAiConcierge(presetQuery) {
   });
 
   const respBox = document.getElementById('aiConciergeResponse');
-  if (!respBox) return;
+  if (!respBox) { finishMimiSend(); return; }
   renderAiChatRoom(true);
 
   enrichStoresAndAi();
@@ -9932,7 +10075,7 @@ async function askAiConcierge(presetQuery) {
   const openVisible = visiblePool.filter(s => s.isOpen !== false);
   const openCampusStores = openVisible.filter(s => s.campus === state.campus);
   const activeStoresPool = openCampusStores.length > 0 ? openCampusStores : (openVisible.length > 0 ? openVisible : visiblePool);
-  if (activeStoresPool.length === 0) return;
+  if (activeStoresPool.length === 0) { finishMimiSend(); return; }
 
   const curLang = getCurrentAppLang();
   const localEngineName = t('小咪 · MealFlow AI', 'Mimi · MealFlow AI', 'ミミ · MealFlow AI', '미미 · MealFlow AI');
@@ -9957,11 +10100,17 @@ async function askAiConcierge(presetQuery) {
         data.aiResult.engine = localEngineName;
       }
       appendAiAssistantReply(data.aiResult);
+      finishMimiSend();
       return;
     }
   } catch (e) {}
 
   const q = query.toLowerCase();
+  const openNowStores = activeStoresPool.filter(s => getStoreBusinessHoursStatus(s).canOrderNow);
+  const preOrderOnlyStores = activeStoresPool.filter(s => {
+    const b = getStoreBusinessHoursStatus(s);
+    return !b.canOrderNow && b.canPreOrder;
+  });
   const fastestStore = activeStoresPool.slice().sort((a, b) => a.avgPrepMinutes - b.avgPrepMinutes || b.aiScore - a.aiScore)[0];
   const busiestStore = activeStoresPool.slice().sort((a, b) => b.avgPrepMinutes - a.avgPrepMinutes)[0];
   const actualWaitDiff = busiestStore.avgPrepMinutes - fastestStore.avgPrepMinutes;
@@ -9972,33 +10121,51 @@ async function askAiConcierge(presetQuery) {
     || { id: 'M01', name: '招牌主餐', price: 75 };
 
   if (/^(你好|您好|哈囉|嗨|hi|hello|hey|help|who are you|what.*your name|test|在嗎|你是誰|測試|早安|午安|晚安|こんにちは|こんばんは|おはよう|안녕|안녕하세요)[！!？?\s]*$/i.test(q) || /(你是誰|你叫什麼|什麼名字|叫啥|名字是|who are you|your name|お名前|이름)/i.test(q)) {
-    const storeNames = activeStoresPool.map(s => `${trTerm(s.name)} (~${s.avgPrepMinutes}${t('分', 'm', '分', '분')})`).join(curLang === 'zh-TW' ? '、' : ', ');
+    const nowTimeHHMM = getTaipeiTimeHHMM();
+    let statusLineZh = '';
+    let statusLineEn = '';
+    if (openNowStores.length > 0) {
+      const namesZh = openNowStores.map(s => `${trTerm(s.name)} (約${s.avgPrepMinutes}分)`).join('、');
+      const namesEn = openNowStores.map(s => `${trTerm(s.name)} (~${s.avgPrepMinutes}m)`).join(', ');
+      statusLineZh = `目前「${state.campus}」現場營業中有：${namesZh}。`;
+      statusLineEn = `Open right now: ${namesEn}.`;
+    } else if (preOrderOnlyStores.length > 0) {
+      const preNamesZh = preOrderOnlyStores.map(s => trTerm(s.name)).join('、');
+      const preNamesEn = preOrderOnlyStores.map(s => trTerm(s.name)).join(', ');
+      statusLineZh = `現在（${nowTimeHHMM}）是非營業時段／公休日，暫無現場出餐，但「${preNamesZh}」目前允許接單，可提前預約下個營業日取餐喔！`;
+      statusLineEn = `It's currently outside business hours (${nowTimeHHMM}), but ${preNamesEn} accepts pre-orders for the next open day!`;
+    } else {
+      statusLineZh = `目前「${state.campus}」店家皆暫停接單中。`;
+      statusLineEn = `All stores are currently paused.`;
+    }
     appendAiAssistantReply({
       reasoning: t(
-        `嗨！我是小咪 🐾，MealFlow 的專屬 AI 點餐小管家！目前「${state.campus}」營業中有：${storeNames}。想找 100 元內高 CP 值主餐、看哪家最快取餐、或想點什麼口味，都可以直接傳訊息跟我說喔！`,
-        `Hi! I'm Mimi 🐾, your MealFlow AI meal buddy! Open stores right now: ${storeNames}. Ask me for meals under NT$100, spicy picks, fastest pickup, or anything about ordering!`,
-        `こんにちは！MealFlow専属AIアシスタントの「ミミ」🐾です！現在営業中：${storeNames}。「NT$100以内」「一番早いメニュー」「ピリ辛」など何でも気軽に聞いてね！`,
-        `안녕하세요! MealFlow 전용 AI 도우미 '미미'🐾예요! 현재 영업 중인 매장: ${storeNames}. "NT$100 이하", "가장 빠른 메뉴", "매콤한 메뉴" 등 편하게 물어보세요!`
+        `嗨！我是小咪 🐾，MealFlow 的專屬 AI 點餐小管家！${statusLineZh}想找 100 元內高 CP 值主餐、或先挑好餐點預約，都可以直接問我喔！`,
+        `Hi! I'm Mimi 🐾, your MealFlow AI meal buddy! ${statusLineEn} Ask me for meals under NT$100, spicy picks, or ordering help anytime!`,
+        `こんにちは！MealFlow専属AIアシスタントの「ミミ」🐾です！${statusLineEn} おすすめや予約方法など何でも聞いてね！`,
+        `안녕하세요! MealFlow 전용 AI 도우미 '미미'🐾예요! ${statusLineEn} 메뉴 추천이나 예약 방법 등 편하게 물어보세요!`
       ),
       storeId: '',
       menuId: '',
       engine: localEngineName
     });
+    finishMimiSend();
     return;
   }
 
   if (/(預訂|預約|現金|付錢|付款|餐具|找回|查單|無痕|pre-?order|reserve|cash|pay|lookup|find order|cancel|cutlery|予約|現金|照会|예약|현금|조회)/.test(q)) {
     appendAiAssistantReply({
       reasoning: t(
-        `小咪幫你整理點餐與查單方式 🐾：\n1. 跨裝置找回訂單：點上方「查單」，輸入 6 碼防偽核銷碼或取餐號＋手機末 3 碼即可。\n2. 取餐時出示電子憑證上的 QR Code 給櫃檯掃描最快。\n3. 預設是「立即製作」，在購物車也可切換「預約取餐」喔！`,
-        `Here's a quick MealFlow guide from Mimi 🐾:\n1) Cross-device lookup: Tap Lookup and enter your 6-char code or Pickup # + last 3 phone digits.\n2) Show the QR code on your digital ticket at the counter for instant pickup.\n3) Default is Make Now, and you can switch to Pre-order in your cart!`,
-        `ミミからの注文・照会ガイド🐾：\n1) 他端末からの照会は6桁認証コードまたは受取番号＋携帯下3桁でOK。\n2) 電子チケットのQRコードを店頭で提示するとスムーズです。\n3) 標準は即時調理で、カート内で時間指定予約も選べます！`,
-        `미미의 주문·조회 안내🐾:\n1) 다른 기기에서 주문 조회 시 6자리 인증코드 또는 픽업번호+전화 뒤 3자리를 입력하세요.\n2) 카운터에서 전자 티켓 QR 코드를 보여주면 빠르게 픽업할 수 있어요.\n3) 기본은 바로 조리이며 장바구니에서 예약 픽업으로 변경할 수 있어요!`
+        `小咪幫你整理點餐與查單方式 🐾：\n1. 跨裝置找回訂單：點上方「查單」，輸入 6 碼防偽核銷碼或取餐號＋手機末 3 碼即可。\n2. 取餐時出示電子憑證上的 QR Code 給櫃檯掃描最快。\n3. 營業時段可立即製作，非營業時段在購物車可預約下個營業日取餐喔！`,
+        `Here's a quick MealFlow guide from Mimi 🐾:\n1) Cross-device lookup: Tap Lookup and enter your 6-char code or Pickup # + last 3 phone digits.\n2) Show the QR code on your digital ticket at the counter for instant pickup.\n3) Order right away during open hours, or pre-order for the next open day anytime!`,
+        `ミミからの注文・照会ガイド🐾：\n1) 他端末からの照会は6桁認証コードまたは受取番号＋携帯下3桁でOK。\n2) 電子チケットのQRコードを店頭で提示するとスムーズです。\n3) 営業時間内は即時調理、営業時間外は翌営業日の予約ができます！`,
+        `미미의 주문·조회 안내🐾:\n1) 다른 기기에서 주문 조회 시 6자리 인증코드 또는 픽업번호+전화 뒤 3자리를 입력하세요.\n2) 카운터에서 전자 티켓 QR 코드를 보여주면 빠르게 픽업할 수 있어요.\n3) 영업시간에는 바로 조리, 영업시간 외에는 다음 영업일 예약 픽업이 가능해요!`
       ),
       storeId: '',
       menuId: '',
       engine: localEngineName
     });
+    finishMimiSend();
     return;
   }
 
@@ -10116,13 +10283,21 @@ async function askAiConcierge(presetQuery) {
   const bestStoreName = trTerm(best.store.name);
   const bestDishName = trDishName(best.menu);
 
-  let queueNote = t(
-    `目前「${bestStoreName}」佇列順暢，約 ${best.store.avgPrepMinutes} 分鐘即可取餐`,
-    `${bestStoreName} is moving smoothly (~${best.store.avgPrepMinutes} min wait)`,
-    `現在「${bestStoreName}」はスムーズで約${best.store.avgPrepMinutes}分で受取可能`,
-    `현재 "${bestStoreName}" 대기 시간이 약 ${best.store.avgPrepMinutes}분으로 원활합니다`
-  );
-  if (busiestStore.id !== best.store.id && actualWaitDiff >= 4) {
+  const bestBiz = getStoreBusinessHoursStatus(best.store);
+  let queueNote = bestBiz.canOrderNow
+    ? t(
+        `目前「${bestStoreName}」佇列順暢，約 ${best.store.avgPrepMinutes} 分鐘即可取餐`,
+        `${bestStoreName} is moving smoothly (~${best.store.avgPrepMinutes} min wait)`,
+        `現在「${bestStoreName}」はスムーズで約${best.store.avgPrepMinutes}分で受取可能`,
+        `현재 "${bestStoreName}" 대기 시간이 약 ${best.store.avgPrepMinutes}분으로 원활합니다`
+      )
+    : t(
+        `現在為非營業時段（${bestBiz.shortPillText}），但「${bestStoreName}」允許接單，可提前預約下個營業日取餐`,
+        `Currently outside business hours (${bestBiz.shortPillText}), but ${bestStoreName} accepts pre-orders for the next open day`,
+        `現在営業時間外（${bestBiz.shortPillText}）ですが、「${bestStoreName}」は翌営業日の事前予約を受付中です`,
+        `현재 영업시간 외(${bestBiz.shortPillText})이지만 "${bestStoreName}"은 다음 영업일 사전 예약이 가능합니다`
+      );
+  if (bestBiz.canOrderNow && busiestStore.id !== best.store.id && actualWaitDiff >= 4) {
     queueNote = t(
       `目前「${trTerm(busiestStore.name)}」需等約 ${busiestStore.avgPrepMinutes} 分，改點「${bestStoreName}」僅需 ${best.store.avgPrepMinutes} 分（省 ${actualWaitDiff} 分）`,
       `Save ~${actualWaitDiff} min vs ${trTerm(busiestStore.name)} (${busiestStore.avgPrepMinutes}m) — ${bestStoreName} is ready in ~${best.store.avgPrepMinutes}m`,
@@ -10159,6 +10334,7 @@ async function askAiConcierge(presetQuery) {
     })),
     engine: localEngineName
   });
+  finishMimiSend();
 }
 
 function appendAiAssistantReply(aiResult) {
@@ -10172,6 +10348,7 @@ function appendAiAssistantReply(aiResult) {
 
 function clearAiChatHistory() {
   state.aiChatMessages = [];
+  state.aiChatWelcomeTime = getTaipeiTimeHHMM();
   renderAiChatRoom(false);
 }
 
@@ -10181,6 +10358,8 @@ function renderAiChatRoom(isLoading = false) {
 
   const mimiAvatarSrc = escapeHtml(getMimiAvatarUrl());
   const nowTimeStr = getTaipeiTimeHHMM();
+  if (!state.aiChatWelcomeTime) state.aiChatWelcomeTime = nowTimeStr;
+  const welcomeTimeStr = state.aiChatWelcomeTime;
 
   const welcomeHtml = `
     <div class="mimi-msg-row assistant">
@@ -10196,7 +10375,7 @@ function renderAiChatRoom(isLoading = false) {
               '안녕하세요! MealFlow AI 도우미 미미🐾예요!\nNT$100 이하 가성비 메뉴, 가장 빠른 매장 등 편하게 메시지 보내주세요!'
             )).replace(/\n/g, '<br>')}</p>
           </div>
-          <span class="mimi-msg-time">${escapeHtml(nowTimeStr)}</span>
+          <span class="mimi-msg-time">${escapeHtml(welcomeTimeStr)}</span>
         </div>
       </div>
     </div>
@@ -10225,18 +10404,27 @@ function renderAiChatRoom(isLoading = false) {
         || null)
       : null;
 
+    const targetBiz = targetStore ? getStoreBusinessHoursStatus(targetStore) : null;
+    const targetStatusPill = targetBiz
+      ? (targetBiz.canOrderNow
+          ? `<span class="mimi-dish-wait">${t(`約 ${targetStore.avgPrepMinutes || 5} 分`, `~${targetStore.avgPrepMinutes || 5}m`, `約${targetStore.avgPrepMinutes || 5}分`, `약 ${targetStore.avgPrepMinutes || 5}분`)}</span>`
+          : (targetBiz.canPreOrder
+              ? `<span class="mimi-dish-wait preorder">${t('非營業・可預約', 'Pre-order Open', '営業時間外・予約可', '영업 외 · 예약 가능')}</span>`
+              : `<span class="mimi-dish-wait paused">${t('暫停接單', 'Orders Paused', '受付停止', '주문 중지')}</span>`))
+      : '';
+
     const dishCardHtml = (targetStore && targetMenu) ? `
       <div class="mimi-dish-card">
         <div class="mimi-dish-card-info">
           <div class="mimi-dish-card-meta">
             <span>${escapeHtml(trTerm(targetStore.name))}</span>
-            <span class="mimi-dish-wait">約 ${targetStore.avgPrepMinutes || 5} ${t('分', 'm', '分', '분')}</span>
+            ${targetStatusPill}
           </div>
           <div class="mimi-dish-card-name" data-dish-name="1">${escapeHtml(trDishName(targetMenu))}</div>
           <div class="mimi-dish-card-price">NT$ ${targetMenu.price}</div>
         </div>
-        <button type="button" class="mimi-dish-order-btn" onclick="closeAiConciergeModal(); enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)}, 'ai_concierge')">
-          ${t('去點這道 ➔', 'Order ➔', '注文する ➔', '주문하기 ➔')}
+        <button type="button" class="mimi-dish-order-btn" data-no-spinner="1" onclick="closeAiConciergeModal(); enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)}, 'ai_concierge')">
+          ${targetBiz && !targetBiz.canOrderNow && targetBiz.canPreOrder ? t('去預約 ➔', 'Pre-order ➔', '予約する ➔', '예약하기 ➔') : t('去點這道 ➔', 'Order ➔', '注文する ➔', '주문하기 ➔')}
         </button>
       </div>
     ` : '';
@@ -12957,12 +13145,12 @@ function renderGroupOrderModal() {
                   <input type="number" id="groupBudgetInput" min="0" max="9999" step="10" class="select-input" placeholder="${t('例：150', 'e.g. 150')}">
                 </div>
               </div>
-              <div style="display:grid; grid-template-columns:1.15fr 1fr; gap:8px;">
-                <div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div style="min-width:0;">
                   <label class="field-label" style="font-size:0.72rem;">${t('預計取餐日（預約訂餐用，選填）', 'Planned Pickup Date')}</label>
                   <input type="date" id="groupPickupDateInput" class="select-input" min="${todayYmd}" max="${maxDateYmd}" value="${dlMode === 'custom' && customDateVal > todayYmd ? escapeHtml(customDateVal) : ''}" onchange="onGroupPickupDateOrStoreChange()">
                 </div>
-                <div>
+                <div style="min-width:0;">
                   <label class="field-label" style="font-size:0.72rem;">${t('預計取餐時間（依店家營業時間）', 'Planned Pickup Time (Open Hours)')}</label>
                   <select id="groupPickupTimeInput" class="select-input" onchange="__mfGroupEntryError='';"></select>
                 </div>
@@ -13487,7 +13675,7 @@ function refreshGroupPickupTimeSelect(preferredTime = '') {
 
   if (daySched.isClosed) {
     timeEl.disabled = true;
-    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('該日店家公休，無法取餐', 'Store closed on this date'))}</option>`;
+    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('本日公休', 'Closed'))}</option>`;
     if (hintEl) {
       hintEl.style.color = '#DC2626';
       hintEl.textContent = `🚫 ${t(`${pDate} 為「${trTerm(store?.name || '')}」公休日，無法預約取餐，請改選其他營業日！`, `${pDate} is a closed day. Please select an open business day!`)}`;
@@ -13501,7 +13689,7 @@ function refreshGroupPickupTimeSelect(preferredTime = '') {
 
   if (validSlots.length === 0) {
     timeEl.disabled = true;
-    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('該日已無可預約營業時段', 'No open slots left on this date'))}</option>`;
+    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('無可預約時段', 'No slots'))}</option>`;
     if (hintEl) {
       hintEl.style.color = '#DC2626';
       hintEl.textContent = `🚫 ${t(`${pDate} 已打烊或無可預約時段（營業時間 ${hoursLabel}），請改選明日或其他營業日！`, `No available slots on ${pDate} (${hoursLabel}). Pick another date!`)}`;
