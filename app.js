@@ -3111,7 +3111,7 @@ function startLineOAuthLogin() {
   const useCustom = Boolean(activeStore && activeStore.useCustomLineOa && activeStore.customLineClientId);
   const clientId = useCustom
     ? activeStore.customLineClientId.trim()
-    : (state.lineProfile.customClientId || DEFAULT_LINE_CLIENT_ID);
+    : (state.cloudLineLoginClientId || state.lineProfile.customClientId || DEFAULT_LINE_CLIENT_ID);
 
   // 統一正規化為 .../order/（去除 index.html、補齊結尾斜線、跨 / 與 /order/ 一致），避免 LINE Developers Callback URL 不符導致 400
   const redirectUri = getCanonicalLineOAuthRedirectUri() || (window.location.origin + window.location.pathname);
@@ -3652,21 +3652,21 @@ function ensureSharedModalsMounted() {
 
   if (!document.getElementById('aiConciergeModal')) {
     const mimiAvatarSrc = getMimiAvatarUrl();
+    const mimiDisplayName = t('小咪', 'Mimi', 'ミミ', '미미');
     document.body.insertAdjacentHTML('beforeend', `
       <div id="aiConciergeModal" class="modal-overlay bottom-sheet mimi-chat-overlay" onclick="if(event.target===this) closeAiConciergeModal()">
         <div class="modal-card mimi-chat-modal-card">
           <div class="mimi-chat-header">
             <div class="mimi-chat-header-left">
               <div class="mimi-avatar-ring">
-                <img src="${escapeHtml(mimiAvatarSrc)}" alt="小咪" class="mimi-header-avatar">
+                <img src="${escapeHtml(mimiAvatarSrc)}" alt="${escapeHtml(mimiDisplayName)}" class="mimi-header-avatar">
                 <span class="mimi-online-dot" aria-hidden="true"></span>
               </div>
               <div class="mimi-chat-header-info">
                 <div class="mimi-chat-title-row">
-                  <h3 class="mimi-chat-name">小咪</h3>
+                  <h3 id="mimiHeaderName" class="mimi-chat-name">${escapeHtml(mimiDisplayName)}</h3>
                   <span class="mimi-ai-badge">MealFlow AI</span>
                 </div>
-                <div class="mimi-chat-status">● 在線中 · MealFlow 點餐小管家</div>
               </div>
             </div>
             <div class="mimi-chat-header-actions">
@@ -3742,6 +3742,7 @@ let __mfMimiBaseInnerH = 0;
 function syncMimiModalViewport() {
   const modal = document.getElementById('aiConciergeModal');
   if (!modal || !modal.classList.contains('open')) return;
+  const card = modal.querySelector ? modal.querySelector('.mimi-chat-modal-card') : null;
   const vv = (typeof window !== 'undefined' && window.visualViewport) ? window.visualViewport : null;
   const layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 0;
   if (!__mfMimiBaseInnerH || layoutH > __mfMimiBaseInnerH) __mfMimiBaseInnerH = layoutH;
@@ -3751,12 +3752,31 @@ function syncMimiModalViewport() {
     const vvTop = Math.max(0, Math.round(vv.offsetTop));
     const kbdShrink = Math.max(layoutH - vvH, __mfMimiBaseInnerH - vvH);
     const isKbdOpen = kbdShrink > 110 || (__mfMimiInputFocused && vvH < __mfMimiBaseInnerH - 60);
-    modal.style.top = `${vvTop}px`;
-    modal.style.height = `${vvH}px`;
-    modal.style.bottom = 'auto';
+    // 永遠保持外層 modal 覆蓋 100% 螢幕（搭配 .mimi-kbd-open 純白底），只縮放內部卡片到可視高度 vvH，
+    // 徹底杜絕鍵盤與打字框之間透出後方點餐頁！
+    modal.style.top = '';
+    modal.style.height = '';
+    modal.style.bottom = '';
     modal.classList.toggle('mimi-kbd-open', isKbdOpen);
+    if (card) {
+      if (isKbdOpen) {
+        card.style.marginTop = `${vvTop}px`;
+        card.style.height = `${vvH}px`;
+        card.style.maxHeight = `${vvH}px`;
+      } else {
+        card.style.marginTop = '';
+        card.style.height = '';
+        card.style.maxHeight = '';
+      }
+    }
   } else {
-    modal.classList.toggle('mimi-kbd-open', Boolean(__mfMimiInputFocused && window.innerWidth <= 768));
+    const isKbdOpen = Boolean(__mfMimiInputFocused && window.innerWidth <= 768);
+    modal.classList.toggle('mimi-kbd-open', isKbdOpen);
+    if (card && !isKbdOpen) {
+      card.style.marginTop = '';
+      card.style.height = '';
+      card.style.maxHeight = '';
+    }
   }
 
   const respBox = document.getElementById('aiConciergeResponse');
@@ -3806,6 +3826,12 @@ function detachMimiViewportListeners() {
     modal.style.height = '';
     modal.style.bottom = '';
     modal.classList.remove('mimi-kbd-open');
+    const card = modal.querySelector ? modal.querySelector('.mimi-chat-modal-card') : null;
+    if (card) {
+      card.style.marginTop = '';
+      card.style.height = '';
+      card.style.maxHeight = '';
+    }
   }
 }
 
@@ -5057,6 +5083,13 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
   }
   if (payload.campusInsights && typeof payload.campusInsights === 'object') {
     state.campusInsights = payload.campusInsights;
+  }
+  if (payload.lineDevInfo && payload.lineDevInfo.clientId) {
+    const cloudCid = String(payload.lineDevInfo.clientId).trim();
+    if (cloudCid) {
+      state.cloudLineLoginClientId = cloudCid;
+      try { localStorage.setItem('mealflow_system_line_client_id', cloudCid); } catch (e) {}
+    }
   }
 
   // #13 & #45：合併雲端稽核紀錄、交班日結鎖定狀態與中途零用金收支紀錄
@@ -10060,11 +10093,27 @@ async function askAiConcierge(presetQuery) {
     text: m.role === 'user' ? String(m.text || '') : String((m.aiResult && m.aiResult.reasoning) || '')
   })).filter(m => m.text);
 
-  state.aiChatMessages.push({
+  const userMsgId = `um_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const userMsgObj = {
+    id: userMsgId,
     role: 'user',
     text: query,
-    time: getTaipeiTimeHHMM()
-  });
+    time: getTaipeiTimeHHMM(),
+    read: false
+  };
+  state.aiChatMessages.push(userMsgObj);
+
+  // 送出後等待 1 秒才顯示 LINE 風格「已讀」，更有真實對話感
+  setTimeout(() => {
+    if (!Array.isArray(state.aiChatMessages) || !state.aiChatMessages.includes(userMsgObj)) return;
+    userMsgObj.read = true;
+    const tagEl = (typeof document !== 'undefined' && document.querySelector)
+      ? document.querySelector(`[data-mimi-read-id="${userMsgId}"]`)
+      : null;
+    if (tagEl && tagEl.classList) {
+      tagEl.classList.add('is-read');
+    }
+  }, 1000);
 
   const respBox = document.getElementById('aiConciergeResponse');
   if (!respBox) { finishMimiSend(); return; }
@@ -10357,15 +10406,22 @@ function renderAiChatRoom(isLoading = false) {
   if (!respBox) return;
 
   const mimiAvatarSrc = escapeHtml(getMimiAvatarUrl());
+  const mimiName = escapeHtml(t('小咪', 'Mimi', 'ミミ', '미미'));
+  const readWord = escapeHtml(t('已讀', 'Read', '既読', '읽음'));
+  const headerNameEl = document.getElementById('mimiHeaderName');
+  if (headerNameEl) headerNameEl.innerText = t('小咪', 'Mimi', 'ミミ', '미미');
+  const inputEl = document.getElementById('aiUserQueryInput');
+  if (inputEl) inputEl.placeholder = t('傳訊息給小咪...', 'Message Mimi...', 'ミミにメッセージ…', '미미에게 메시지 보내기...');
+
   const nowTimeStr = getTaipeiTimeHHMM();
   if (!state.aiChatWelcomeTime) state.aiChatWelcomeTime = nowTimeStr;
   const welcomeTimeStr = state.aiChatWelcomeTime;
 
   const welcomeHtml = `
     <div class="mimi-msg-row assistant">
-      <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+      <img src="${mimiAvatarSrc}" alt="${mimiName}" class="mimi-msg-avatar">
       <div class="mimi-msg-col">
-        <div class="mimi-sender-name">小咪</div>
+        <div class="mimi-sender-name">${mimiName}</div>
         <div class="mimi-bubble-line">
           <div class="mimi-bubble assistant">
             <p class="mimi-bubble-text">${escapeHtml(t(
@@ -10386,7 +10442,10 @@ function renderAiChatRoom(isLoading = false) {
     if (msg.role === 'user') {
       return `
         <div class="mimi-msg-row user">
-          <span class="mimi-msg-time">${msgTime}</span>
+          <div class="mimi-user-meta">
+            <span class="mimi-read-tag ${msg.read ? 'is-read' : ''}" data-mimi-read-id="${escapeHtml(msg.id || '')}">${readWord}</span>
+            <span class="mimi-msg-time">${msgTime}</span>
+          </div>
           <div class="mimi-bubble user">${escapeHtml(msg.text).replace(/\n/g, '<br>')}</div>
         </div>
       `;
@@ -10443,9 +10502,9 @@ function renderAiChatRoom(isLoading = false) {
 
     return `
       <div class="mimi-msg-row assistant">
-        <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+        <img src="${mimiAvatarSrc}" alt="${mimiName}" class="mimi-msg-avatar">
         <div class="mimi-msg-col">
-          <div class="mimi-sender-name">小咪</div>
+          <div class="mimi-sender-name">${mimiName}</div>
           <div class="mimi-bubble-line">
             <div class="mimi-bubble assistant">
               <p class="mimi-bubble-text">${escapeHtml(String(aiResult.reasoning || '')).replace(/\n/g, '<br>')}</p>
@@ -10461,9 +10520,9 @@ function renderAiChatRoom(isLoading = false) {
 
   const loadingHtml = isLoading ? `
     <div class="mimi-msg-row assistant">
-      <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+      <img src="${mimiAvatarSrc}" alt="${mimiName}" class="mimi-msg-avatar">
       <div class="mimi-msg-col">
-        <div class="mimi-sender-name">小咪</div>
+        <div class="mimi-sender-name">${mimiName}</div>
         <div class="mimi-bubble assistant mimi-typing-bubble">
           <span class="mimi-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="mimi-typing-label">${t('小咪正在輸入中...', 'Mimi is typing...', 'ミミが入力中...', '미미가 입력 중...')}</span>

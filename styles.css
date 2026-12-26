@@ -10447,13 +10447,14 @@ body.mimi-chat-open {
 
 #aiConciergeModal.modal-overlay.bottom-sheet.mimi-kbd-open {
   padding: 0 !important;
-  align-items: stretch !important;
+  align-items: flex-start !important;
+  background: #FFFFFF !important;
+  backdrop-filter: none !important;
 }
 
 #aiConciergeModal.modal-overlay.bottom-sheet.mimi-kbd-open .modal-card.mimi-chat-modal-card {
-  height: 100% !important;
-  max-height: 100% !important;
   border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 #aiConciergeModal.mimi-kbd-open .mimi-chat-header {
@@ -10678,6 +10679,38 @@ body.mimi-chat-open {
   margin-bottom: 2px;
 }
 
+.mimi-user-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+  margin-bottom: 2px;
+}
+
+.mimi-user-meta .mimi-msg-time {
+  margin-bottom: 0;
+}
+
+.mimi-read-tag {
+  font-size: 0.64rem;
+  font-weight: 850;
+  color: #64748B;
+  line-height: 1.15;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mimi-read-tag.is-read {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .mimi-dish-card {
   margin-top: 9px;
   padding: 9px 10px;
@@ -10845,10 +10878,16 @@ body.mimi-chat-open {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .mimi-composer-input {
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1.5px solid #E2E8F0;
   background: #F8FAFC;
   border-radius: 999px;

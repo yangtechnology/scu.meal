@@ -10713,10 +10713,10 @@ function renderMerchantSettingsPanel(store) {
                 return `
                   <div style="margin-top:10px; padding:9px 11px; background:#F0FDF4; border:1px dashed #86EFAC; border-radius:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                     <div style="min-width:0; flex:1;">
-                      <div style="font-size:0.72rem; font-weight:900; color:#166534;">${t('LINE Developers 必填 Callback URL（若跳 400 Invalid redirect_uri 請貼入）', 'LINE Developers Callback URL')}</div>
+                      <div style="font-size:0.72rem; font-weight:900; color:#166534;">${t('LINE Login 頻道 Callback URL（注意：須在同一個 Provider 下建「LINE Login」頻道填此網址，Messaging API 頻道無此分頁！）', 'LINE Login Channel Callback URL')}</div>
                       <code style="font-size:0.74rem; color:#0F172A; word-break:break-all;">${escapeHtml(cbUrl)}</code>
                     </div>
-                    <button type="button" class="filter-chip" data-no-spinner="1" style="font-size:0.74rem; padding:4px 10px;" onclick="copyTextToClipboardSafe(${escapeJsAttr(cbUrl)}, '已複製 LINE Callback URL！請貼到 LINE Developers → LINE Login → Callback URL')">📋 ${t('複製網址', 'Copy')}</button>
+                    <button type="button" class="filter-chip" data-no-spinner="1" style="font-size:0.74rem; padding:4px 10px;" onclick="copyTextToClipboardSafe(${escapeJsAttr(cbUrl)}, '已複製 LINE Login Callback URL！請貼到 LINE Login 頻道 → LINE Login 分頁 → Callback URL')">📋 ${t('複製網址', 'Copy')}</button>
                   </div>
                 `;
               })()}

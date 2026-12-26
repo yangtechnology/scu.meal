@@ -1561,6 +1561,8 @@ const MEALFLOW_8LANG_PHRASES = {
   // --- 小咪 (Mimi) 品牌管家 ---
   '問問小咪': { en: 'Ask Mimi', ja: 'ミミに聞く', ko: '미미에게 묻기', fr: 'Demander à Mimi', ms: 'Tanya Mimi', vi: 'Hỏi Mimi', id: 'Tanya Mimi' },
   '小咪': { en: 'Mimi', ja: 'ミミ', ko: '미미', fr: 'Mimi', ms: 'Mimi', vi: 'Mimi', id: 'Mimi' },
+  '已讀': { en: 'Read', ja: '既読', ko: '읽음', fr: 'Lu', ms: 'Dibaca', vi: 'Đã xem', id: 'Dibaca' },
+  '小咪正在輸入中...': { en: 'Mimi is typing...', ja: 'ミミが入力中...', ko: '미미가 입력 중...', fr: 'Mimi écrit...', ms: 'Mimi sedang menaip...', vi: 'Mimi đang nhập...', id: 'Mimi sedang mengetik...' },
   '小咪選餐助手': { en: 'Mimi Meal Buddy', ja: 'ミミおすすめ案内', ko: '미미 메뉴 도우미', fr: 'Mimi Conseillère', ms: 'Mimi Pembantu Menu', vi: 'Mimi Trợ lý chọn món', id: 'Mimi Asisten Menu' },
   '小咪選餐小管家': { en: 'Mimi Meal Buddy', ja: 'ミミおすすめ案内', ko: '미미 메뉴 도우미', fr: 'Mimi Conseillère', ms: 'Mimi Pembantu Menu', vi: 'Mimi Trợ lý chọn món', id: 'Mimi Asisten Menu' },
   'MealFlow 小咪・你的選餐小管家': { en: 'MealFlow Mimi · Your Meal Buddy', ja: 'MealFlow ミミ・おすすめ案内係', ko: 'MealFlow 미미 · 메뉴 추천 도우미', fr: 'MealFlow Mimi · Conseillère repas', ms: 'MealFlow Mimi · Pembantu Menu', vi: 'MealFlow Mimi · Trợ lý chọn món', id: 'MealFlow Mimi · Asisten Menu' },
@@ -3310,6 +3312,9 @@ function setAppLanguage(nextLang) {
   if (typeof updateCartUI === 'function') updateCartUI();
   if (typeof renderGroupOrderModal === 'function' && document.getElementById('groupOrderModal')?.classList.contains('open')) {
     renderGroupOrderModal();
+  }
+  if (typeof renderAiChatRoom === 'function' && document.getElementById('aiConciergeResponse')) {
+    renderAiChatRoom(Boolean(typeof state !== 'undefined' && state && state.aiChatSending));
   }
   if (typeof refreshGroupOrderUiElements === 'function') refreshGroupOrderUiElements(false);
   if (typeof renderMerchantView === 'function' && typeof state !== 'undefined' && state.routeMode === 'store' && state.isMerchantUnlocked) {
