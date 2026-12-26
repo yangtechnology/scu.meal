@@ -3047,21 +3047,39 @@ function openLineBindModal() {
   const emailInput = document.getElementById('lineInputEmail');
   if (emailInput) emailInput.value = state.lineProfile.email || '';
 
+  const advDetails = document.getElementById('lineAdvancedDetails');
+  if (advDetails) advDetails.open = false;
+
   const statusBanner = document.getElementById('lineBindStatusBanner');
   if (statusBanner) {
-    if (state.lineProfile.isBound && (state.lineProfile.lineUserId || state.lineProfile.email)) {
+    const hasLineId = Boolean(state.lineProfile.isBound && state.lineProfile.lineUserId);
+    const hasEmail = Boolean(state.lineProfile.email);
+    const displayName = state.lineProfile.lineDisplayName || t('顧客', 'Customer');
+    if (hasLineId) {
       statusBanner.innerHTML = `
-        <div style="background:#DCFCE7; border:1.5px solid #22C55E; border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div>
-            <div style="font-size:0.84rem; font-weight:900; color:#166534;">已啟用通知：${escapeHtml(state.lineProfile.lineDisplayName || '顧客')}</div>
-            ${state.lineProfile.lineUserId ? `<div style="font-size:0.72rem; color:#15803D; font-family:monospace;">識別碼: ${escapeHtml(state.lineProfile.lineUserId)}</div>` : ''}
-            ${state.lineProfile.email ? `<div style="font-size:0.72rem; color:#15803D;">信箱: ${escapeHtml(state.lineProfile.email)}</div>` : ''}
+        <div class="line-bound-hero">
+          <div class="line-bound-badge">✓ ${t('已綁定 LINE 取餐通知', 'LINE Pickup Alerts Connected')}</div>
+          <div class="line-bound-name">${escapeHtml(displayName)}</div>
+          <div class="line-bound-sub">${t('餐點做好時，LINE 會自動傳訊息提醒你取餐！', "We'll message you on LINE the moment your meal is ready!")}</div>
+          ${hasEmail ? `<div class="line-bound-email">✉️ ${escapeHtml(state.lineProfile.email)}</div>` : ''}
+          <div class="line-bound-actions">
+            <button type="button" class="filter-chip" onclick="requestBrowserNotificationPermission()">🔔 ${t('網頁響鈴提醒', 'Browser Alert')}</button>
+            <button type="button" class="line-unbind-pill" onclick="unbindLineAccount()">${t('解除綁定', 'Unbind')}</button>
           </div>
-          <button type="button" onclick="unbindLineAccount()" style="border:1px solid #DC2626; background:#FEF2F2; color:#DC2626; padding:5px 10px; border-radius:8px; font-size:0.74rem; font-weight:800;">解除綁定</button>
         </div>
       `;
     } else {
-      statusBanner.innerHTML = '';
+      statusBanner.innerHTML = `
+        <div class="line-simple-hero">
+          <div class="line-simple-icon" aria-hidden="true">LINE</div>
+          <div class="line-simple-title">${t('餐點做好，LINE 立刻通知你！', 'Get a LINE Alert When Ready!')}</div>
+          <p class="line-simple-desc">${t('按一下按鈕即可完成綁定，不用再一直盯著螢幕等叫號。', 'One tap to connect — no need to stare at the screen waiting.')}</p>
+          ${hasEmail ? `<div class="line-bound-email" style="margin-bottom:10px;">✓ ${t('目前已啟用 Email 通知：', 'Email alerts active: ')}${escapeHtml(state.lineProfile.email)}</div>` : ''}
+          <button type="button" class="btn-line line-simple-cta" onclick="startLineOAuthLogin()">
+            ${t('使用 LINE 一鍵綁定', 'Bind with LINE (1-Tap)')}
+          </button>
+        </div>
+      `;
     }
   }
 
@@ -3395,59 +3413,45 @@ function ensureSharedModalsMounted() {
   if (!document.getElementById('lineBindModal')) {
     document.body.insertAdjacentHTML('beforeend', `
       <div id="lineBindModal" class="modal-overlay" onclick="if(event.target===this) closeLineBindModal()">
-        <div class="modal-card" style="max-width:500px;">
+        <div class="modal-card" style="max-width:420px;">
           <div class="modal-header" style="background:#06C755; color:#FFFFFF;">
             <div>
-              <span style="font-size:0.7rem; font-weight:800; background:rgba(255,255,255,0.22); padding:2px 8px; border-radius:999px;">LINE 官方帳號與電子信箱即時通知</span>
-              <h3 style="font-size:1.15rem; font-weight:900; margin-top:3px;">綁定取餐推播通知</h3>
+              <span style="font-size:0.7rem; font-weight:800; background:rgba(255,255,255,0.22); padding:2px 8px; border-radius:999px;">MealFlow 即時取餐提醒</span>
+              <h3 style="font-size:1.12rem; font-weight:900; margin-top:3px;">LINE 綁定通知</h3>
             </div>
             <button type="button" onclick="closeLineBindModal()" style="border:none; background:rgba(255,255,255,0.22); color:#fff; width:32px; height:32px; border-radius:50%; font-weight:900;">✕</button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body" style="padding:16px;">
             <div id="lineBindStatusBanner"></div>
-            <div style="background:#F0FDF4; border:1.5px solid #86EFAC; border-radius:12px; padding:14px; margin-bottom:12px;">
-              <div style="font-size:0.88rem; font-weight:900; color:#065F46; margin-bottom:6px;">
- 一鍵透過 LINE 帳號授權綁定
-              </div>
-              <p style="font-size:0.78rem; color:#047857; line-height:1.45; margin-bottom:10px;">
-                點擊下方按鈕將跳轉至 LINE 官方授權畫面。當餐點製作完成或預訂需繳費時，雲端伺服器將自動推播通知卡給您！
-              </p>
-              <button type="button" class="btn-line" style="width:100%; justify-content:center; padding:11px; font-size:0.92rem;" onclick="startLineOAuthLogin()">
- 使用 LINE 帳號一鍵授權綁定
-              </button>
-            </div>
-            <div style="background:#F8FAFC; border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px;">
-              <div style="font-size:0.8rem; font-weight:900; color:var(--text-primary); margin-bottom:8px;">
- 綁定電子信箱免費取餐通知 / 或手動填入識別碼
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:8px; margin-bottom:8px;">
-                <div>
-                  <label class="field-label">顯示名稱</label>
-                  <input type="text" id="lineInputName" class="select-input" placeholder="例如：王小明">
+
+            <details id="lineAdvancedDetails" class="line-advanced-accordion">
+              <summary class="line-advanced-summary">改用 Email 通知／進階設定（選填）</summary>
+              <div class="line-advanced-body">
+                <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:8px; margin-bottom:8px;">
+                  <div>
+                    <label class="field-label">顯示名稱</label>
+                    <input type="text" id="lineInputName" class="select-input" placeholder="例如：王小明">
+                  </div>
+                  <div>
+                    <label class="field-label">電子信箱</label>
+                    <input type="email" id="lineInputEmail" class="select-input" placeholder="student@scu.edu.tw">
+                  </div>
                 </div>
-                <div>
-                  <label class="field-label">電子信箱 (推薦綁定)</label>
-                  <input type="email" id="lineInputEmail" class="select-input" placeholder="student@scu.edu.tw">
+                <div style="margin-bottom:10px;">
+                  <label class="field-label">LINE 識別碼（手動除錯用，一般免填）</label>
+                  <input type="text" id="lineInputId" class="select-input" placeholder="U開頭之 33 碼識別碼">
                 </div>
+                <div style="display:flex; gap:8px; margin-bottom:12px;">
+                  <button type="button" class="btn-line" style="flex:1; justify-content:center; padding:9px;" onclick="saveLineBindConfig()">儲存通知設定</button>
+                  <button type="button" class="filter-chip" onclick="requestBrowserNotificationPermission()">開啟網頁響鈴</button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <strong style="font-size:0.8rem; color:#166534;">最近推播紀錄</strong>
+                  <button type="button" onclick="unbindLineAccount()" style="border:none; background:transparent; color:var(--text-muted); font-size:0.74rem; text-decoration:underline; cursor:pointer;">解除綁定</button>
+                </div>
+                <div id="lineLogsContainer" style="max-height:130px; overflow-y:auto;"></div>
               </div>
-              <div style="margin-bottom:8px;">
-                <label class="field-label">LINE 識別碼 (選填，若已用上方按鈕授權會自動帶入)</label>
-                <input type="text" id="lineInputId" class="select-input" placeholder="U開頭之 33 碼識別碼">
-              </div>
-              <div style="display:flex; gap:8px;">
-                <button type="button" class="btn-line" style="flex:1; justify-content:center; padding:9px;" onclick="saveLineBindConfig()">
- 儲存通知設定
-                </button>
-                <button type="button" class="filter-chip" onclick="requestBrowserNotificationPermission()">
- 開啟網頁震動響鈴
-                </button>
-              </div>
-            </div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <strong style="font-size:0.84rem; color:#166534;">最近推播紀錄匣</strong>
-              <button type="button" onclick="unbindLineAccount()" style="border:none; background:transparent; color:var(--text-muted); font-size:0.74rem; text-decoration:underline; cursor:pointer;">解除綁定</button>
-            </div>
-            <div id="lineLogsContainer" style="max-height:140px; overflow-y:auto;"></div>
+            </details>
           </div>
         </div>
       </div>
@@ -3627,28 +3631,42 @@ function ensureSharedModalsMounted() {
   }
 
   if (!document.getElementById('aiConciergeModal')) {
+    const mimiAvatarSrc = getMimiAvatarUrl();
     document.body.insertAdjacentHTML('beforeend', `
       <div id="aiConciergeModal" class="modal-overlay bottom-sheet" onclick="if(event.target===this) closeAiConciergeModal()">
-        <div class="modal-card" style="max-width:620px;">
-          <div class="modal-header" style="background:#0F172A; color:#FFFFFF;">
-            <div>
-              <span style="font-size:0.72rem; font-weight:800; color:#FDBA74;">MealFlow 小咪・你的選餐小管家</span>
-              <h3 style="font-size:1.12rem; font-weight:900; margin-top:2px;">依即時排隊狀況幫你快速選餐</h3>
+        <div class="modal-card mimi-chat-modal-card">
+          <div class="mimi-chat-header">
+            <div class="mimi-chat-header-left">
+              <div class="mimi-avatar-ring">
+                <img src="${escapeHtml(mimiAvatarSrc)}" alt="小咪" class="mimi-header-avatar">
+                <span class="mimi-online-dot" aria-hidden="true"></span>
+              </div>
+              <div class="mimi-chat-header-info">
+                <div class="mimi-chat-title-row">
+                  <h3 class="mimi-chat-name">小咪</h3>
+                  <span class="mimi-ai-badge">MealFlow AI</span>
+                </div>
+                <div class="mimi-chat-status">● 在線中 · 你的 MealFlow 專屬點餐小管家</div>
+              </div>
             </div>
-            <button type="button" onclick="closeAiConciergeModal()" style="border:none; background:rgba(255,255,255,0.18); color:#fff; width:34px; height:34px; border-radius:50%; font-weight:900;">✕</button>
+            <div class="mimi-chat-header-actions">
+              <button type="button" class="mimi-header-icon-btn" onclick="clearAiChatHistory()" title="清空對話">🗑️</button>
+              <button type="button" class="mimi-header-icon-btn" onclick="closeAiConciergeModal()" aria-label="關閉">✕</button>
+            </div>
           </div>
-          <div class="modal-body" style="background:#F8FAFC;">
-            <div class="ai-chip-row" style="margin-bottom:10px;">
-              <button type="button" class="filter-chip" style="font-size:0.78rem; padding:6px 11px;" onclick="askAiConciergePreset('FAST')">10分鐘內快取</button>
-              <button type="button" class="filter-chip" style="font-size:0.78rem; padding:6px 11px;" onclick="askAiConciergePreset('BUDGET')">100元內超值</button>
-              <button type="button" class="filter-chip" style="font-size:0.78rem; padding:6px 11px;" onclick="askAiConciergePreset('PROTEIN')">高蛋白大份量</button>
-              <button type="button" class="filter-chip" style="font-size:0.78rem; padding:6px 11px;" onclick="askAiConciergePreset('SPICY')">辣味免排隊</button>
+          <div id="aiConciergeResponse" class="mimi-chat-body"></div>
+          <div class="mimi-composer-wrap">
+            <div class="mimi-quick-chips">
+              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('WHO')">🐾 你是誰？</button>
+              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('FAST')">⚡ 10分鐘內快取</button>
+              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('BUDGET')">💰 100元內超值</button>
+              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('PROTEIN')">🥩 高蛋白大份量</button>
+              <button type="button" class="mimi-quick-chip" onclick="askAiConciergePreset('SPICY')">🌶️ 辣味免排隊</button>
             </div>
-            <div style="display:flex; gap:8px; margin-bottom:10px;">
-              <input type="text" id="aiUserQueryInput" class="select-input" style="flex:1; background:#FFFFFF;" placeholder="輸入想吃的口味、預算或「哪家最快？」..." onkeydown="if(event.key==='Enter') askAiConcierge()">
-              <button type="button" class="btn-tip-action" onclick="askAiConcierge()">發送</button>
+            <div class="mimi-composer-bar">
+              <input type="text" id="aiUserQueryInput" class="mimi-composer-input" placeholder="傳訊息給小咪..." onkeydown="if(event.key==='Enter') askAiConcierge()">
+              <button type="button" class="mimi-send-btn" onclick="askAiConcierge()" aria-label="發送">➤</button>
             </div>
-            <div id="aiConciergeResponse" class="ai-response-card"></div>
           </div>
         </div>
       </div>
@@ -3691,9 +3709,16 @@ function ensureSharedModalsMounted() {
   }
 }
 
+function getMimiAvatarUrl() {
+  let base = typeof getBaseRootUrl === 'function' ? getBaseRootUrl() : './';
+  if (base && !base.endsWith('/')) base += '/';
+  return `${base}mimi-avatar.jpg`;
+}
+
 // ==================== MealFlow 專屬品牌對話框系統（全面取代原生 prompt / confirm） ====================
 function openAiConciergeModal() {
   ensureSharedModalsMounted();
+  renderAiChatRoom(false);
   const modal = document.getElementById('aiConciergeModal');
   modal?.classList.add('open');
   if (modal && state.lang && state.lang !== 'zh-TW') applyDomSystemTranslation(modal);
@@ -7253,7 +7278,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
             ? `<span style="font-size:0.75rem; font-weight:800; color:var(--brand-dark); background:var(--brand-light); padding:4px 10px; border-radius:999px;">${t('專屬門市掃碼點餐', 'Booth Exclusive Ordering', '店舗専用注文', '매장 전용 주문')}</span>`
             : `<button type="button" class="filter-chip" style="background:#FFFFFF; padding:5px 11px; font-size:0.78rem; font-weight:800; box-shadow:0 2px 6px rgba(15,23,42,0.04);" onclick="backToStoreDirectory()">← ${t('返回餐廳列表', 'Restaurants', '店舗一覧', '매장 목록')}</button>`}
           <button type="button" class="in-store-ai-btn" onclick="openAiConciergeModal()">
-            ${icBanner('sparkles')} <span>${t('問問小咪', 'Ask Mimi', 'ミミに聞く', '미미에게 묻기')}</span>
+            <img src="${escapeHtml(getMimiAvatarUrl())}" alt="小咪" class="mimi-btn-avatar"> <span>${t('問問小咪', 'Ask Mimi', 'ミミに聞く', '미미에게 묻기')}</span>
           </button>
           ${renderInStoreGroupToggleBtnHtml(store)}
         </div>
@@ -9865,9 +9890,10 @@ async function submitStudentCartOrder() {
   }
 }
 
-// ==================== 4. 智慧選餐顧問 (v25.0 完整 4 語系支援 zh-TW / en / ja / ko) ====================
+// ==================== 4. 智慧選餐顧問 (LINE / IG 風格小咪聊天室 + 多輪對話) ====================
 function askAiConciergePreset(presetKey) {
   const map = {
+    WHO: t('你是誰？你叫什麼名字？', 'Who are you? What is your name?', 'あなたは誰？名前は何ですか？', '너는 누구야? 이름이 뭐야?'),
     FAST: t('我只剩 10 分鐘就要上課，推薦最快拿到的主餐', 'I only have 10 minutes before class, recommend the fastest meal', '授業まであと10分、一番早く受け取れるメニューを教えて', '수업까지 10분 남았는데 가장 빨리 나오는 메뉴 추천해 줘'),
     BUDGET: t('預算 100 元以內、有優惠的超值正餐', 'Recommend a budget meal under NT$100 with great value', '予算NT$100以内でお得なメニューをおすすめして', '예산 NT$100 이하 가성비 좋은 메뉴 추천해 줘'),
     PROTEIN: t('運動完想吃高蛋白質的大份量肉食主餐', 'High-protein, hearty meat meal after workout', '運動後に高タンパクでボリュームのある肉料理が食べたい', '운동 후 먹기 좋은 고단백 든든한 고기 메뉴 추천해 줘'),
@@ -9880,11 +9906,16 @@ async function askAiConcierge(presetQuery) {
   const inputEl = document.getElementById('aiUserQueryInput');
   const query = (presetQuery || (inputEl ? inputEl.value.trim() : '')).trim();
   if (!query) {
-    showToast(`${t('請輸入您的問題或點擊上方快捷標籤！', 'Please enter a question or tap a quick tag!', '質問を入力するか上のタグを選んでください！', '질문을 입력하거나 위 태그를 눌러 주세요!')}`);
+    showToast(`${t('請輸入想問小咪的話，或點下方快捷問題！', 'Type a message to Mimi or tap a quick prompt!', 'ミミへのメッセージを入力するか下のタグを選んでね！', '미미에게 보낼 메시지를 입력하거나 아래 태그를 눌러 주세요!')}`);
     inputEl?.focus();
     return;
   }
   if (inputEl) inputEl.value = '';
+
+  const recentHistory = state.aiChatMessages.slice(-6).map(m => ({
+    role: m.role === 'user' ? 'user' : 'assistant',
+    text: m.role === 'user' ? String(m.text || '') : String((m.aiResult && m.aiResult.reasoning) || '')
+  })).filter(m => m.text);
 
   state.aiChatMessages.push({
     role: 'user',
@@ -9894,7 +9925,6 @@ async function askAiConcierge(presetQuery) {
 
   const respBox = document.getElementById('aiConciergeResponse');
   if (!respBox) return;
-  respBox.classList.add('show');
   renderAiChatRoom(true);
 
   enrichStoresAndAi();
@@ -9905,7 +9935,7 @@ async function askAiConcierge(presetQuery) {
   if (activeStoresPool.length === 0) return;
 
   const curLang = getCurrentAppLang();
-  const localEngineName = t('小咪選餐小管家', 'Mimi Meal Buddy', 'ミミおすすめ案内', '미미 메뉴 도우미');
+  const localEngineName = t('小咪 · MealFlow AI', 'Mimi · MealFlow AI', 'ミミ · MealFlow AI', '미미 · MealFlow AI');
 
   try {
     const res = await fetch(GAS_URL, {
@@ -9916,13 +9946,14 @@ async function askAiConcierge(presetQuery) {
         action: 'askAiConcierge',
         campus: state.campus,
         query: query,
-        lang: curLang
+        lang: curLang,
+        history: recentHistory
       })
     });
     const data = await res.json();
-    if (data && data.success && data.aiResult && data.aiResult.storeId && data.aiResult.menuId) {
+    if (data && data.success && data.aiResult && String(data.aiResult.reasoning || '').trim()) {
       const cleanEngine = String(data.aiResult.engine || '');
-      if (!cleanEngine || /gemini|flash|gemma/i.test(cleanEngine)) {
+      if (!cleanEngine || /gemini|flash|gemma|gpt|claude/i.test(cleanEngine)) {
         data.aiResult.engine = localEngineName;
       }
       appendAiAssistantReply(data.aiResult);
@@ -9940,17 +9971,17 @@ async function askAiConcierge(presetQuery) {
     || (fastestStore.menus && fastestStore.menus[0])
     || { id: 'M01', name: '招牌主餐', price: 75 };
 
-  if (/^(你好|您好|哈囉|嗨|hi|hello|hey|help|who are you|test|在嗎|你是誰|測試|早安|午安|晚安|こんにちは|こんばんは|おはよう|안녕|안녕하세요)[！!？?\s]*$/i.test(q)) {
+  if (/^(你好|您好|哈囉|嗨|hi|hello|hey|help|who are you|what.*your name|test|在嗎|你是誰|測試|早安|午安|晚安|こんにちは|こんばんは|おはよう|안녕|안녕하세요)[！!？?\s]*$/i.test(q) || /(你是誰|你叫什麼|什麼名字|叫啥|名字是|who are you|your name|お名前|이름)/i.test(q)) {
     const storeNames = activeStoresPool.map(s => `${trTerm(s.name)} (~${s.avgPrepMinutes}${t('分', 'm', '分', '분')})`).join(curLang === 'zh-TW' ? '、' : ', ');
     appendAiAssistantReply({
       reasoning: t(
-        `嗨！我是小咪，你的 MealFlow 選餐小管家。目前營業中的餐廳有：${storeNames}。你可以問我「100元內快取」、「想吃辣的」或「怎麼找回訂單？」，我會自動幫你避開售罄品項喔！`,
-        `Hi! I'm Mimi, your MealFlow meal buddy. Open stores right now: ${storeNames}. Ask me for meals under NT$100, spicy picks, fastest pickup, or how to look up an order — sold-out items are excluded automatically!`,
-        `こんにちは！MealFlowおすすめ案内係のミミです。現在営業中：${storeNames}。「NT$100以内」「一番早いメニュー」「ピリ辛」など気軽に聞いてね！`,
-        `안녕하세요! MealFlow 메뉴 도우미 미미예요. 현재 영업 중인 매장: ${storeNames}. "NT$100 이하", "가장 빠른 메뉴", "매콤한 메뉴" 등 편하게 물어보세요!`
+        `嗨！我是小咪 🐾，MealFlow 的專屬 AI 點餐小管家！目前「${state.campus}」營業中有：${storeNames}。想找 100 元內高 CP 值主餐、看哪家最快取餐、或想點什麼口味，都可以直接傳訊息跟我說喔！`,
+        `Hi! I'm Mimi 🐾, your MealFlow AI meal buddy! Open stores right now: ${storeNames}. Ask me for meals under NT$100, spicy picks, fastest pickup, or anything about ordering!`,
+        `こんにちは！MealFlow専属AIアシスタントの「ミミ」🐾です！現在営業中：${storeNames}。「NT$100以内」「一番早いメニュー」「ピリ辛」など何でも気軽に聞いてね！`,
+        `안녕하세요! MealFlow 전용 AI 도우미 '미미'🐾예요! 현재 영업 중인 매장: ${storeNames}. "NT$100 이하", "가장 빠른 메뉴", "매콤한 메뉴" 등 편하게 물어보세요!`
       ),
-      storeId: fastestStore.id,
-      menuId: firstAvailDish.id,
+      storeId: '',
+      menuId: '',
       engine: localEngineName
     });
     return;
@@ -9959,13 +9990,13 @@ async function askAiConcierge(presetQuery) {
   if (/(預訂|預約|現金|付錢|付款|餐具|找回|查單|無痕|pre-?order|reserve|cash|pay|lookup|find order|cancel|cutlery|予約|現金|照会|예약|현금|조회)/.test(q)) {
     appendAiAssistantReply({
       reasoning: t(
-        `點餐與查單說明：1. 跨裝置找回訂單請輸入「6 碼防偽核銷碼」或「取餐號 + 手機末 3 碼」。2. 每張電子取餐憑證皆附有可掃描 ISO QR Code 供櫃檯秒速核銷。3. 預設為立即製作，也可於購物車切換預訂取餐！`,
-        `Ordering & Lookup Guide: 1) Find orders across devices using your 6-char verification code or Pickup # + last 3 phone digits. 2) Every digital ticket includes a scannable QR code for fast counter pickup. 3) Default mode is Make Now, and you can switch to Pre-order in Cart.`,
-        `注文・照会ガイド：1) 他端末からの照会は6桁認証コードまたは受取番号＋携帯下3桁をご利用ください。2) 電子チケットのQRコードを店頭で提示して素早く受取できます。3) 標準は即時調理で、カート内で時間指定予約も選択できます。`,
-        `주문 및 조회 안내: 1) 다른 기기에서 주문 조회 시 6자리 인증코드 또는 픽업번호+전화 뒤 3자리를 입력하세요. 2) 전자 티켓의 QR 코드를 카운터에 보여주면 빠르게 픽업할 수 있습니다. 3) 기본은 바로 조리이며 장바구니에서 예약 픽업으로 변경할 수 있습니다.`
+        `小咪幫你整理點餐與查單方式 🐾：\n1. 跨裝置找回訂單：點上方「查單」，輸入 6 碼防偽核銷碼或取餐號＋手機末 3 碼即可。\n2. 取餐時出示電子憑證上的 QR Code 給櫃檯掃描最快。\n3. 預設是「立即製作」，在購物車也可切換「預約取餐」喔！`,
+        `Here's a quick MealFlow guide from Mimi 🐾:\n1) Cross-device lookup: Tap Lookup and enter your 6-char code or Pickup # + last 3 phone digits.\n2) Show the QR code on your digital ticket at the counter for instant pickup.\n3) Default is Make Now, and you can switch to Pre-order in your cart!`,
+        `ミミからの注文・照会ガイド🐾：\n1) 他端末からの照会は6桁認証コードまたは受取番号＋携帯下3桁でOK。\n2) 電子チケットのQRコードを店頭で提示するとスムーズです。\n3) 標準は即時調理で、カート内で時間指定予約も選べます！`,
+        `미미의 주문·조회 안내🐾:\n1) 다른 기기에서 주문 조회 시 6자리 인증코드 또는 픽업번호+전화 뒤 3자리를 입력하세요.\n2) 카운터에서 전자 티켓 QR 코드를 보여주면 빠르게 픽업할 수 있어요.\n3) 기본은 바로 조리이며 장바구니에서 예약 픽업으로 변경할 수 있어요!`
       ),
-      storeId: fastestStore.id,
-      menuId: firstAvailDish.id,
+      storeId: '',
+      menuId: '',
       engine: localEngineName
     });
     return;
@@ -10141,42 +10172,81 @@ function appendAiAssistantReply(aiResult) {
 
 function clearAiChatHistory() {
   state.aiChatMessages = [];
-  const respBox = document.getElementById('aiConciergeResponse');
-  if (respBox) {
-    respBox.classList.remove('show');
-    respBox.innerHTML = '';
-  }
+  renderAiChatRoom(false);
 }
 
 function renderAiChatRoom(isLoading = false) {
   const respBox = document.getElementById('aiConciergeResponse');
   if (!respBox) return;
 
-  const visibleStores = getVisibleStudentStores();
+  const mimiAvatarSrc = escapeHtml(getMimiAvatarUrl());
+  const nowTimeStr = getTaipeiTimeHHMM();
+
+  const welcomeHtml = `
+    <div class="mimi-msg-row assistant">
+      <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+      <div class="mimi-msg-col">
+        <div class="mimi-sender-name">小咪</div>
+        <div class="mimi-bubble-line">
+          <div class="mimi-bubble assistant">
+            <p class="mimi-bubble-text">${escapeHtml(t(
+              '嗨！我是小咪 🐾，你的 MealFlow 專屬 AI 點餐小管家～\n想找 100 元內高 CP 值主餐、看現在哪家最快、還是隨便跟我聊聊，都可以直接傳訊息給我喔！',
+              "Hi! I'm Mimi 🐾, your MealFlow AI meal buddy!\nAsk me for meals under NT$100, the fastest pickup right now, or just chat anytime!",
+              'こんにちは！MealFlow専属AIのミミ🐾です！\nNT$100以内のおすすめ、今一番早いお店、何でも気軽にチャットしてね！',
+              '안녕하세요! MealFlow AI 도우미 미미🐾예요!\nNT$100 이하 가성비 메뉴, 가장 빠른 매장 등 편하게 메시지 보내주세요!'
+            )).replace(/\n/g, '<br>')}</p>
+          </div>
+          <span class="mimi-msg-time">${escapeHtml(nowTimeStr)}</span>
+        </div>
+      </div>
+    </div>
+  `;
 
   const historyHtml = state.aiChatMessages.map(msg => {
+    const msgTime = escapeHtml(msg.time || nowTimeStr);
     if (msg.role === 'user') {
       return `
-        <div class="chat-msg-row user">
-          <div class="chat-bubble">${escapeHtml(msg.text)}</div>
+        <div class="mimi-msg-row user">
+          <span class="mimi-msg-time">${msgTime}</span>
+          <div class="mimi-bubble user">${escapeHtml(msg.text).replace(/\n/g, '<br>')}</div>
         </div>
       `;
     }
 
     const aiResult = msg.aiResult || {};
-    const targetStore = state.stores.find(s => s.id === aiResult.storeId || s.name === aiResult.storeId) || visibleStores[0] || state.stores[0];
-    const targetMenu = (targetStore.menus || []).find(m => (m.id === aiResult.menuId || m.name === aiResult.menuId) && !m.soldOut)
-      || (targetStore.menus || []).find(m => !m.soldOut)
-      || (targetStore.menus && targetStore.menus[0])
-      || { id: 'M01', name: '招牌主餐', price: 75 };
+    const reqStoreId = String(aiResult.storeId || '').trim();
+    const reqMenuId = String(aiResult.menuId || '').trim();
+    const targetStore = reqStoreId
+      ? state.stores.find(s => s.id === reqStoreId || s.name === reqStoreId)
+      : null;
+    const targetMenu = (targetStore && reqMenuId)
+      ? ((targetStore.menus || []).find(m => (m.id === reqMenuId || m.name === reqMenuId) && !m.soldOut)
+        || (targetStore.menus || []).find(m => m.id === reqMenuId || m.name === reqMenuId)
+        || null)
+      : null;
+
+    const dishCardHtml = (targetStore && targetMenu) ? `
+      <div class="mimi-dish-card">
+        <div class="mimi-dish-card-info">
+          <div class="mimi-dish-card-meta">
+            <span>${escapeHtml(trTerm(targetStore.name))}</span>
+            <span class="mimi-dish-wait">約 ${targetStore.avgPrepMinutes || 5} ${t('分', 'm', '分', '분')}</span>
+          </div>
+          <div class="mimi-dish-card-name" data-dish-name="1">${escapeHtml(trDishName(targetMenu))}</div>
+          <div class="mimi-dish-card-price">NT$ ${targetMenu.price}</div>
+        </div>
+        <button type="button" class="mimi-dish-order-btn" onclick="closeAiConciergeModal(); enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)}, 'ai_concierge')">
+          ${t('去點這道 ➔', 'Order ➔', '注文する ➔', '주문하기 ➔')}
+        </button>
+      </div>
+    ` : '';
 
     const altHtml = Array.isArray(aiResult.alternatives) && aiResult.alternatives.length > 0
       ? `
-        <div style="margin-top:8px; padding-top:6px; border-top:1px dashed var(--border); font-size:0.75rem; color:var(--text-secondary);">
-          <strong style="color:#4338CA;">${t('其他快取選擇：', 'Other Fast Picks:', 'その他のおすすめ：', '다른 빠른 추천:')}</strong>
+        <div class="mimi-alt-list">
           ${aiResult.alternatives.map(alt => `
-            <button type="button" onclick="enterStoreOrdering(${escapeJsAttr(alt.storeId)}, ${escapeJsAttr(alt.menuId)}, 'ai_concierge')" style="border:1px solid #C7D2FE; background:#EEF2FF; color:#312E81; border-radius:6px; padding:3px 8px; margin-left:4px; margin-top:4px; font-size:0.72rem; font-weight:700;">
-              ${escapeHtml(trTerm(alt.storeName))}・<span data-dish-name="1">${escapeHtml(alt.menuName)}</span> ($${alt.price} / ~${alt.waitMin}${t('分', 'm', '分', '분')}) ➔
+            <button type="button" class="mimi-alt-pill" onclick="closeAiConciergeModal(); enterStoreOrdering(${escapeJsAttr(alt.storeId)}, ${escapeJsAttr(alt.menuId)}, 'ai_concierge')">
+              ${escapeHtml(trTerm(alt.storeName))}・<span data-dish-name="1">${escapeHtml(alt.menuName)}</span> ($${alt.price}) ➔
             </button>
           `).join('')}
         </div>
@@ -10184,49 +10254,37 @@ function renderAiChatRoom(isLoading = false) {
       : '';
 
     return `
-      <div class="chat-msg-row assistant">
-        <div class="chat-bubble">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-wrap:wrap; gap:6px;">
-            <span style="font-size:0.7rem; font-weight:800; color:#4338CA; background:#EEF2FF; padding:2px 8px; border-radius:999px;">
- ${escapeHtml((aiResult.engine && !/gemini|flash|gemma/i.test(String(aiResult.engine))) ? aiResult.engine : t('小咪選餐小管家', 'Mimi Meal Buddy', 'ミミおすすめ案内', '미미 메뉴 도우미'))}
-            </span>
-            <span style="font-size:0.72rem; font-weight:800; color:var(--green);">${escapeHtml(trTerm(targetStore.name))} ${t(`約 ${targetStore.avgPrepMinutes} 分鐘取餐`, `~${targetStore.avgPrepMinutes} min pickup`, `約${targetStore.avgPrepMinutes}分`, `약 ${targetStore.avgPrepMinutes}분`)}</span>
-          </div>
-          <p style="font-size:0.85rem; color:var(--text-primary); line-height:1.5; margin-bottom:8px;">
-            ${escapeHtml(aiResult.reasoning)}
-          </p>
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#FFF7ED; padding:8px 12px; border-radius:10px; border:1.5px solid #FDBA74; flex-wrap:wrap; gap:8px;">
-            <div>
-              <div style="font-size:0.7rem; font-weight:800; color:var(--brand-dark);">${t('推薦一鍵點餐', '1-Tap Recommended Order', 'おすすめワンタップ注文', '추천 원클릭 주문')}</div>
-              <strong style="font-size:0.9rem; color:var(--text-primary);">${escapeHtml(trTerm(targetStore.name))} — <span data-dish-name="1">${escapeHtml(trDishName(targetMenu))}</span></strong>
-              <span style="color:var(--red); font-weight:900; margin-left:6px; font-size:0.95rem;">NT$ ${targetMenu.price}</span>
+      <div class="mimi-msg-row assistant">
+        <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+        <div class="mimi-msg-col">
+          <div class="mimi-sender-name">小咪</div>
+          <div class="mimi-bubble-line">
+            <div class="mimi-bubble assistant">
+              <p class="mimi-bubble-text">${escapeHtml(String(aiResult.reasoning || '')).replace(/\n/g, '<br>')}</p>
+              ${dishCardHtml}
+              ${altHtml}
             </div>
-            <button type="button" class="btn-tip-action" style="padding:7px 14px; font-size:0.8rem;" onclick="enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)}, 'ai_concierge')">
- ${t('點選此餐點 ➔', 'Order This ➔', 'これを注文 ➔', '이 메뉴 주문 ➔')}
-            </button>
+            <span class="mimi-msg-time">${msgTime}</span>
           </div>
-          ${altHtml}
         </div>
       </div>
     `;
   }).join('');
 
   const loadingHtml = isLoading ? `
-    <div class="chat-msg-row assistant">
-      <div class="chat-bubble" style="display:flex; align-items:center; gap:8px; color:#4338CA; font-weight:800;">
-        <span class="sync-dot syncing" style="width:9px; height:9px;"></span>
-        <span>${t(`正在分析「${escapeHtml(state.campus)}」營業中店家佇列與供應中菜單...`, `Analyzing live wait times and in-stock menus...`, `リアルタイムの待ち時間と提供中メニューを分析中...`, `실시간 대기 시간과 주문 가능한 메뉴를 분석 중...`)}</span>
+    <div class="mimi-msg-row assistant">
+      <img src="${mimiAvatarSrc}" alt="小咪" class="mimi-msg-avatar">
+      <div class="mimi-msg-col">
+        <div class="mimi-sender-name">小咪</div>
+        <div class="mimi-bubble assistant mimi-typing-bubble">
+          <span class="mimi-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="mimi-typing-label">${t('小咪正在輸入中...', 'Mimi is typing...', 'ミミが入力中...', '미미가 입력 중...')}</span>
+        </div>
       </div>
     </div>
   ` : '';
 
-  respBox.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid var(--border);">
-      <span style="font-size:0.75rem; font-weight:900; color:var(--indigo);">${t(`小咪對話紀錄 (${state.aiChatMessages.length} 則)`, `Mimi Chat (${state.aiChatMessages.length})`, `ミミとの履歴 (${state.aiChatMessages.length}件)`, `미미 대화 기록 (${state.aiChatMessages.length})`)}</span>
-      <button type="button" onclick="clearAiChatHistory()" style="border:none; background:transparent; color:var(--text-muted); font-size:0.72rem; font-weight:700; cursor:pointer;">${t('清空對話', 'Clear', 'クリア', '비우기')}</button>
-    </div>
-    <div class="ai-chat-history">${historyHtml}${loadingHtml}</div>
-  `;
+  respBox.innerHTML = `<div class="mimi-chat-thread">${welcomeHtml}${historyHtml}${loadingHtml}</div>`;
   respBox.scrollTop = respBox.scrollHeight;
 }
 
@@ -12288,7 +12346,9 @@ function restoreGroupCreateFormValues(snap) {
   if (snap.budget !== undefined && document.getElementById('groupBudgetInput')) document.getElementById('groupBudgetInput').value = snap.budget;
   if (snap.storeId !== undefined && document.getElementById('groupHostStoreSelect')) document.getElementById('groupHostStoreSelect').value = snap.storeId;
   if (snap.pickupDate !== undefined && document.getElementById('groupPickupDateInput')) document.getElementById('groupPickupDateInput').value = snap.pickupDate;
-  if (snap.pickupTime !== undefined && document.getElementById('groupPickupTimeInput')) document.getElementById('groupPickupTimeInput').value = snap.pickupTime;
+  if (typeof refreshGroupPickupTimeSelect === 'function' && document.getElementById('groupPickupTimeInput')) {
+    refreshGroupPickupTimeSelect(snap.pickupTime || '');
+  }
 }
 
 function selectGroupDeadlinePreset(mode) {
@@ -12805,7 +12865,7 @@ function renderGroupOrderModal() {
       const storePickerHtml = !store
         ? `<div>
              <label class="field-label">${t('選擇餐廳', 'Store')}</label>
-             <select id="groupHostStoreSelect" class="select-input">
+             <select id="groupHostStoreSelect" class="select-input" onchange="onGroupPickupDateOrStoreChange()">
                ${storeOptions.map(st => `<option value="${escapeHtml(st.id)}">${escapeHtml(trTerm(st.name))}${st.campus ? `（${escapeHtml(st.campus)}）` : ''}</option>`).join('')}
              </select>
            </div>`
@@ -12900,13 +12960,14 @@ function renderGroupOrderModal() {
               <div style="display:grid; grid-template-columns:1.15fr 1fr; gap:8px;">
                 <div>
                   <label class="field-label" style="font-size:0.72rem;">${t('預計取餐日（預約訂餐用，選填）', 'Planned Pickup Date')}</label>
-                  <input type="date" id="groupPickupDateInput" class="select-input" min="${todayYmd}" max="${maxDateYmd}" value="${dlMode === 'custom' && customDateVal > todayYmd ? escapeHtml(customDateVal) : ''}">
+                  <input type="date" id="groupPickupDateInput" class="select-input" min="${todayYmd}" max="${maxDateYmd}" value="${dlMode === 'custom' && customDateVal > todayYmd ? escapeHtml(customDateVal) : ''}" onchange="onGroupPickupDateOrStoreChange()">
                 </div>
                 <div>
-                  <label class="field-label" style="font-size:0.72rem;">${t('預計取餐時間（選填）', 'Planned Pickup Time')}</label>
-                  <input type="time" id="groupPickupTimeInput" class="select-input" value="">
+                  <label class="field-label" style="font-size:0.72rem;">${t('預計取餐時間（依店家營業時間）', 'Planned Pickup Time (Open Hours)')}</label>
+                  <select id="groupPickupTimeInput" class="select-input" onchange="__mfGroupEntryError='';"></select>
                 </div>
               </div>
+              <div id="groupPickupHoursHint" style="font-size:0.73rem; font-weight:800; color:#475569; margin-top:4px;"></div>
             </div>
           ` : ''}
 
@@ -12961,6 +13022,9 @@ function renderGroupOrderModal() {
       ${tabBodyHtml}
     `;
     if (footer) footer.innerHTML = footerHtml;
+    if (!isJoinTab && __mfGroupMoreOpen) {
+      refreshGroupPickupTimeSelect();
+    }
     return;
   }
 
@@ -13312,6 +13376,153 @@ function finishSubmittedGroupOrder() {
   updateCartUI();
 }
 
+function getGroupCreateTargetStore() {
+  const visibleStores = getVisibleGroupStoresList();
+  const pickedStoreId = document.getElementById('groupHostStoreSelect')?.value || state.selectedStoreId || (visibleStores[0] && visibleStores[0].id);
+  return state.stores.find(s => s.id === pickedStoreId) || visibleStores[0] || state.stores[0] || null;
+}
+
+function validateGroupPickupPlanForStore(store, pDate, pTime, deadlineAt = 0) {
+  const cleanDate = String(pDate || '').trim();
+  const cleanTime = String(pTime || '').trim();
+  if (!cleanDate && !cleanTime) return { ok: true, pickupPlan: null };
+  if (!cleanDate && cleanTime) {
+    return { ok: false, message: t('請先選擇預計取餐日期，再選擇取餐時間', 'Please select a pickup date first') };
+  }
+  if (!store) return { ok: true, pickupPlan: { mode: 'RESERVE', date: cleanDate, time: cleanTime } };
+
+  const storeName = trTerm(store.name || '');
+  const daySched = typeof getStoreDaySchedule === 'function'
+    ? getStoreDaySchedule(store, cleanDate)
+    : { isClosed: false, openTime: store.openTime || '10:30', closeTime: store.closeTime || '19:30' };
+
+  if (daySched.isClosed) {
+    return {
+      ok: false,
+      message: t(
+        `「${storeName}」於 ${cleanDate} 為公休日，無法預約該日取餐，請改選其他營業日！`,
+        `${storeName} is closed on ${cleanDate}. Please pick an open day!`
+      )
+    };
+  }
+
+  const validSlots = typeof getValidPickupTimeSlots === 'function'
+    ? getValidPickupTimeSlots(cleanDate, store.id)
+    : [];
+  const hoursLabel = `${daySched.openTime}~${daySched.closeTime}` + (store.breakStartTime && store.breakEndTime ? `（午休 ${store.breakStartTime}~${store.breakEndTime}）` : '');
+
+  if (validSlots.length === 0) {
+    return {
+      ok: false,
+      message: t(
+        `「${storeName}」於 ${cleanDate} 已打烊或無剩餘可取餐時段（營業時間 ${hoursLabel}），請改選其他日期！`,
+        `${storeName} has no available pickup slots on ${cleanDate} (${hoursLabel}). Please choose another date!`
+      )
+    };
+  }
+
+  if (!cleanTime) {
+    return {
+      ok: false,
+      message: t(
+        `請選擇「${storeName}」營業時間內的預計取餐時間（${hoursLabel}）`,
+        `Please select a pickup time within business hours (${hoursLabel})`
+      )
+    };
+  }
+
+  if (!validSlots.includes(cleanTime)) {
+    return {
+      ok: false,
+      message: t(
+        `預計取餐時間 ${cleanTime} 超出「${storeName}」可取餐營業時段（${hoursLabel}），請重新選擇！`,
+        `Pickup time ${cleanTime} is outside ${storeName}'s available hours (${hoursLabel}).`
+      )
+    };
+  }
+
+  if (Number(deadlineAt) > 0) {
+    const pickupTs = new Date(`${cleanDate}T${cleanTime}:00+08:00`).getTime();
+    if (!Number.isNaN(pickupTs) && Number(deadlineAt) > pickupTs) {
+      return {
+        ok: false,
+        message: t(
+          `截單時間不可晚於預計取餐時間（${cleanDate} ${cleanTime}），請提前截單時間或延後取餐時間！`,
+          `Order cutoff cannot be later than planned pickup time (${cleanDate} ${cleanTime}).`
+        )
+      };
+    }
+  }
+
+  return { ok: true, pickupPlan: { mode: 'RESERVE', date: cleanDate, time: cleanTime } };
+}
+
+function refreshGroupPickupTimeSelect(preferredTime = '') {
+  const dateEl = document.getElementById('groupPickupDateInput');
+  const timeEl = document.getElementById('groupPickupTimeInput');
+  const hintEl = document.getElementById('groupPickupHoursHint');
+  if (!timeEl) return;
+
+  const store = getGroupCreateTargetStore();
+  const pDate = String(dateEl?.value || '').trim();
+  const prevVal = preferredTime || timeEl.value || '';
+
+  if (!pDate) {
+    timeEl.disabled = true;
+    timeEl.innerHTML = `<option value="">${escapeHtml(t('未指定（選填）', 'Optional — pick date first'))}</option>`;
+    if (hintEl && store) {
+      const openStr = store.openTime || '10:30';
+      const closeStr = store.closeTime || '19:30';
+      const brkStr = (store.breakStartTime && store.breakEndTime) ? ` · ${t('午休', 'Break')} ${store.breakStartTime}~${store.breakEndTime}` : '';
+      hintEl.style.color = '#64748B';
+      hintEl.textContent = `🕒 ${trTerm(store.name)} ${t('營業時間', 'Hours')}：${openStr}~${closeStr}${brkStr}`;
+    }
+    return;
+  }
+
+  const daySched = (store && typeof getStoreDaySchedule === 'function')
+    ? getStoreDaySchedule(store, pDate)
+    : { isClosed: false, openTime: (store && store.openTime) || '10:30', closeTime: (store && store.closeTime) || '19:30' };
+  const hoursLabel = `${daySched.openTime}~${daySched.closeTime}` + (store && store.breakStartTime && store.breakEndTime ? `（${t('午休', 'Break')} ${store.breakStartTime}~${store.breakEndTime}）` : '');
+
+  if (daySched.isClosed) {
+    timeEl.disabled = true;
+    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('該日店家公休，無法取餐', 'Store closed on this date'))}</option>`;
+    if (hintEl) {
+      hintEl.style.color = '#DC2626';
+      hintEl.textContent = `🚫 ${t(`${pDate} 為「${trTerm(store?.name || '')}」公休日，無法預約取餐，請改選其他營業日！`, `${pDate} is a closed day. Please select an open business day!`)}`;
+    }
+    return;
+  }
+
+  const validSlots = (store && typeof getValidPickupTimeSlots === 'function')
+    ? getValidPickupTimeSlots(pDate, store.id)
+    : [];
+
+  if (validSlots.length === 0) {
+    timeEl.disabled = true;
+    timeEl.innerHTML = `<option value="">🚫 ${escapeHtml(t('該日已無可預約營業時段', 'No open slots left on this date'))}</option>`;
+    if (hintEl) {
+      hintEl.style.color = '#DC2626';
+      hintEl.textContent = `🚫 ${t(`${pDate} 已打烊或無可預約時段（營業時間 ${hoursLabel}），請改選明日或其他營業日！`, `No available slots on ${pDate} (${hoursLabel}). Pick another date!`)}`;
+    }
+    return;
+  }
+
+  timeEl.disabled = false;
+  const chosen = validSlots.includes(prevVal) ? prevVal : validSlots[0];
+  timeEl.innerHTML = validSlots.map(slot => `<option value="${escapeHtml(slot)}" ${slot === chosen ? 'selected' : ''}>${escapeHtml(slot)}</option>`).join('');
+  if (hintEl) {
+    hintEl.style.color = '#047857';
+    hintEl.textContent = `✓ ${t(`已套用「${trTerm(store?.name || '')}」當日營業時段：${hoursLabel}（共 ${validSlots.length} 個可取餐時段）`, `Valid slots for ${hoursLabel} (${validSlots.length} available)`)}`;
+  }
+}
+
+function onGroupPickupDateOrStoreChange() {
+  __mfGroupEntryError = '';
+  refreshGroupPickupTimeSelect();
+}
+
 async function createNewGroupOrder() {
   if (__mfGroupBusy) return;
   const visibleStores = getVisibleGroupStoresList();
@@ -13340,7 +13551,16 @@ async function createNewGroupOrder() {
 
   const pDate = (document.getElementById('groupPickupDateInput')?.value || '').trim();
   const pTime = (document.getElementById('groupPickupTimeInput')?.value || '').trim();
-  const pickupPlan = pDate ? { mode: 'RESERVE', date: pDate, time: pTime } : null;
+  const pickupCheck = validateGroupPickupPlanForStore(store, pDate, pTime, deadlineAt);
+  if (!pickupCheck.ok) {
+    const snap = snapshotGroupCreateFormValues();
+    __mfGroupEntryError = pickupCheck.message;
+    renderGroupOrderModal();
+    restoreGroupCreateFormValues(snap);
+    refreshGroupPickupTimeSelect(pTime);
+    return;
+  }
+  const pickupPlan = pickupCheck.pickupPlan;
 
   saveGroupNickname(nick);
   saveLastGroupHostTemplate({ title, hostMessage, deadlineMode: dlMode, budgetPerPerson });

@@ -8379,19 +8379,23 @@ function formatFriendlyAiError(rawMsg, fallbackMsg) {
 
 function formatAiForecastEngineLabel(fc) {
   if (!fc) return t('小咪快速推算', 'Mimi Quick Estimate', 'ミミ推算', '미미 추산');
+  const code = String(fc.engine || '').toUpperCase();
+  if (code === 'CLOSED_DAY_SKIP' || fc.isStoreClosedDay) {
+    return t('公休免備料 · 0 Token', 'Closed Day · 0 Token', '定休日 · 0 Token', '휴무일 · 0 Token');
+  }
   const raw = String(fc.modelLabel || '').trim();
   if (raw && !/gemini|flash|gemma|gpt|claude/i.test(raw)) return raw;
-  const code = String(fc.engine || '').toUpperCase();
   if (code === 'MIMI_SMART' || code.startsWith('GEMINI_')) {
     return t('小咪智慧備料', 'Mimi Smart Prep', 'ミミ仕込み予測', '미미 스마트 준비');
   }
   return t('小咪快速推算', 'Mimi Quick Estimate', 'ミミ推算', '미미 추산');
 }
 
-async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
+async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false, targetDate = '') {
   if (!storeId || !isMerchantSessionValidNow()) return;
   const reqSeq = (state.aiPrepForecastReqSeq || 0) + 1;
   state.aiPrepForecastReqSeq = reqSeq;
+  const cleanTargetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(targetDate || '').trim()) ? String(targetDate).trim() : '';
   const prevData = (state.aiPrepForecast && state.aiPrepForecast.storeId === storeId) ? state.aiPrepForecast.data : null;
   state.aiPrepForecast = {
     storeId,
@@ -8400,21 +8404,24 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
     data: prevData
   };
   const curStore = state.stores.find(s => s.id === state.merchantStoreId);
-  if (forceRefresh && curStore && state.storeTabMode === 'analytics') {
+  if ((forceRefresh || cleanTargetDate) && curStore && state.storeTabMode === 'analytics') {
     renderMerchantAnalyticsPanel(curStore, true);
   }
 
   try {
+    const payload = {
+      action: 'getMerchantAiPrepForecast',
+      ...getMerchantAuthPayload(),
+      storeId,
+      forceRefresh: Boolean(forceRefresh)
+    };
+    if (cleanTargetDate) payload.targetDate = cleanTargetDate;
+
     const res = await fetch(GAS_URL, {
       method: 'POST',
       mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'getMerchantAiPrepForecast',
-        ...getMerchantAuthPayload(),
-        storeId,
-        forceRefresh: Boolean(forceRefresh)
-      })
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     if (state.aiPrepForecastReqSeq !== reqSeq) return;
@@ -8425,8 +8432,12 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
         error: '',
         data
       };
-      if (forceRefresh) {
-        showToast(t('已重新產生明日 AI 備料預測！', 'Refreshed tomorrow AI prep forecast!'));
+      if (forceRefresh || cleanTargetDate) {
+        if (data.isStoreClosedDay) {
+          showToast(t(`${data.targetDate} 為本店公休日，免備料（0 Token）`, `${data.targetDate} is a closed day (0 Token)`));
+        } else {
+          showToast(t(`已產生 ${data.targetDate || '明日'} 備料預測！`, `Forecast ready for ${data.targetDate || 'tomorrow'}!`));
+        }
       }
     } else {
       const friendlyErr = formatFriendlyAiError(
@@ -8439,7 +8450,7 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
         error: friendlyErr,
         data: prevData
       };
-      if (forceRefresh) showToast(friendlyErr);
+      if (forceRefresh || cleanTargetDate) showToast(friendlyErr);
     }
   } catch (e) {
     if (state.aiPrepForecastReqSeq !== reqSeq) return;
@@ -8453,7 +8464,7 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
       error: friendlyErr,
       data: prevData
     };
-    if (forceRefresh) showToast(friendlyErr);
+    if (forceRefresh || cleanTargetDate) showToast(friendlyErr);
   }
 
   const store = state.stores.find(s => s.id === state.merchantStoreId);
@@ -8468,17 +8479,17 @@ function computeLocalAttributionSummary(paidOrders) {
     'threshold_nudge', 'ai_concierge', 'quick_reorder', 'group_plusone'
   ]);
   const SOURCE_LABELS = {
-    menu_browse: '菜單自由瀏覽',
-    popular_top: '人氣必點 Top 4',
-    cart_upsell: '購物車小咪推薦加點',
-    checkout_impulse: '結帳順手帶加購區',
-    combo_nudge: '組合優惠一缺一湊單',
-    threshold_nudge: '滿額進度條補差額',
-    ai_concierge: '小咪選餐助手推薦',
-    quick_reorder: '1 秒再點一次回購',
-    group_plusone: '揪團 ＋1 跟點',
-    group_order: '揪團訂團員點餐',
-    pos_counter: '櫃檯 POS 現場點餐'
+    menu_browse: '客人自己滑菜單點的',
+    popular_top: '首頁「人氣必點」按的',
+    cart_upsell: '購物車「小咪推薦加點」按的',
+    checkout_impulse: '結帳前「順手帶加購區」按的',
+    combo_nudge: '組合優惠「一缺一湊單」按的',
+    threshold_nudge: '滿額折抵「湊滿額進度條」按的',
+    ai_concierge: '問「小咪」聊天室點進去的',
+    quick_reorder: '「再點一次」快速回購',
+    group_plusone: '揪團訂「跟朋友 ＋1」按的',
+    group_order: '揪團訂團員自己滑菜單',
+    pos_counter: '現場 POS 櫃檯點的'
   };
   const sourceMap = {};
   let paidOptionAddonRevenue = 0;
@@ -8576,28 +8587,27 @@ function copyMerchantSalesProofReport(storeName, startDate, endDate) {
   const aovLift = (guided.aov > 0 && unguided.aov > 0) ? (guided.aov - unguided.aov) : 0;
   const totalGrowthImpact = (attr.systemGuidedRevenue || 0) + (attr.paidOptionAddonRevenue || 0);
   const lines = [
-    `🚀【MealFlow 實戰增收成績單】（${startDate} ~ ${endDate}）`,
-    `• 系統導購＋加料總增收：NT$ ${totalGrowthImpact.toLocaleString()}（導購 ${attr.systemGuidedQty || 0} 份 / 佔線上餐點營收 ${attr.systemGuidedShareOfOnlinePct || 0}%）`,
-    `• 客製加料加價增收：NT$ ${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`
+    `📊【MealFlow 點餐來源成績單】（${storeName}｜${startDate} ~ ${endDate}）`,
+    `• 系統幫老闆多賣的業績：NT$ ${totalGrowthImpact.toLocaleString()}（系統推薦位置多賣 $${(attr.systemGuidedRevenue || 0).toLocaleString()}／${attr.systemGuidedQty || 0} 份 ＋ 客製加料多賣 $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}）`
   ];
   if (guided.orders > 0 && unguided.orders > 0) {
-    lines.push(`• 客單價對比：有加購／導購均消 NT$ ${guided.aov} vs 一般單 NT$ ${unguided.aov}${aovLift > 0 ? `（每單多賺 +$${aovLift}）` : ''}`);
+    lines.push(`• 客單價比較：有加購／加料的客人平均花 NT$ ${guided.aov} vs 只自己滑菜單平均花 NT$ ${unguided.aov}${aovLift > 0 ? `（每單多賺 +$${aovLift}）` : ''}`);
   }
   if (grp.orders > 0 && single.orders > 0) {
-    lines.push(`• 揪團訂效果：揪團單均消 NT$ ${grp.aov}（${grp.orders} 團）vs 單人單均消 NT$ ${single.aov}`);
+    lines.push(`• 揪團訂效果：揪團平均一團花 NT$ ${grp.aov}（${grp.orders} 團）vs 單人線上點餐平均 NT$ ${single.aov}`);
   }
-  const topSources = (attr.sources || []).slice(0, 6);
+  const topSources = (attr.sources || []).slice(0, 8);
   if (topSources.length > 0) {
-    lines.push('— 餐點來源排行 —');
+    lines.push('— 餐點從哪裡點來的 —');
     topSources.forEach(s => {
-      lines.push(`  ${s.isSystemGuided ? '✨' : '•'} ${s.label}：${s.qty} 份｜NT$ ${s.revenue.toLocaleString()} (${s.sharePct}%)`);
+      lines.push(`  ${s.isSystemGuided ? '✨ 系統推銷｜' : '• '}${s.label}：${s.qty} 份（NT$ ${s.revenue.toLocaleString()} / ${s.sharePct}%）`);
     });
   }
   const text = lines.join('\n');
   if (typeof copyTextToClipboardSafe === 'function') {
-    copyTextToClipboardSafe(text, '已複製 MealFlow 實戰增收成績單，可直接分享給合作店家！');
+    copyTextToClipboardSafe(text, '已複製點餐來源成績單，可直接傳給其他合作店家看！');
   } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).then(() => showToast('已複製 MealFlow 實戰增收成績單！'));
+    navigator.clipboard.writeText(text).then(() => showToast('已複製點餐來源成績單！'));
   }
 }
 
@@ -8667,10 +8677,17 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   let buckets = [];
   let periodOrders = [];
 
-  // #33 營收分析歸屬日期與交班日結單 (Z-Report) 完全對齊：已付款訂單以實際收款日 (paidAtDate) 歸屬，未付款訂單以取餐日歸屬
+  // #33 營收分析歸屬日期與交班日結單 (Z-Report) 完全對齊：
+  // 1) 若為事後補按收款（如 12/23 訂單在 12/26 才補按「已收現金」，paidAtDate > pickupDate），歸回原取餐日 pickupDate，絕不污染今日營收！
+  // 2) 若為當日付款或提前預付（paidAtDate <= pickupDate），依實際收款日 paidAtDate 歸屬。
   const getOrderAccountingDate = (o) => {
-    if (isOrderConsiderPaid(o) && o.paidAtDate) return normalizeDateStr(o.paidAtDate);
-    return normalizeDateStr(o.pickupDate);
+    const pDate = normalizeDateStr(o.pickupDate);
+    if (isOrderConsiderPaid(o) && o.paidAtDate) {
+      const paidDate = normalizeDateStr(o.paidAtDate);
+      if (paidDate && pDate && paidDate > pDate) return pDate;
+      if (paidDate) return paidDate;
+    }
+    return pDate;
   };
 
   if (period === 'DAY' && startDate === endDate) {
@@ -9081,32 +9098,79 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
         const tips = fc && Array.isArray(fc.operationalTips) ? fc.operationalTips : [];
         const w = fc && fc.weather ? fc.weather : null;
         const cal = fc && fc.calendar ? fc.calendar : null;
+        const isClosedDay = Boolean(fc && (fc.isStoreClosedDay || String(fc.engine || '').toUpperCase() === 'CLOSED_DAY_SKIP'));
+        const refreshTargetDate = (fc && !isClosedDay && fc.targetDate) ? fc.targetDate : '';
+        const tomorrowStr = getDateOffsetFromStr(todayStr, 1);
+        const isPredictingTomorrow = !fc || !fc.targetDate || fc.targetDate === tomorrowStr;
         return `
           <div class="chart-card ai-prep-forecast-card">
             <div class="ai-prep-head">
               <div class="ai-prep-title-wrap">
                 <span class="ai-prep-title">${ic('sparkles')} ${t('小咪智慧備料預測', 'Mimi Prep Forecast', 'ミミ仕込み予測', '미미 준비 예측')}</span>
                 ${fc ? `
-                  <span class="ai-prep-engine-pill ${fc.fromCache ? 'cached' : ''}">
-                    ${fc.fromCache ? t('小咪即時快取', 'Mimi Instant Cache', 'ミミ即時キャッシュ', '미미 즉시 캐시') : escapeHtml(formatAiForecastEngineLabel(fc))}
+                  <span class="ai-prep-engine-pill ${isClosedDay ? 'closed-day' : (fc.fromCache ? 'cached' : '')}">
+                    ${isClosedDay
+                      ? t('公休免備料 · 0 Token', 'Closed Day · 0 Token')
+                      : (fc.fromCache ? t('小咪即時快取', 'Mimi Instant Cache', 'ミミ即時キャッシュ', '미미 즉시 캐시') : escapeHtml(formatAiForecastEngineLabel(fc)))}
                   </span>
                 ` : ''}
               </div>
-              <button type="button" class="btn-outline ai-prep-refresh-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, true)">
-                ${ic('refresh')} <span>${fcLoading ? t('預測中...', 'Forecasting...') : t('重新預測', 'Refresh Forecast')}</span>
-              </button>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                ${!isPredictingTomorrow ? `
+                  <button type="button" class="btn-outline ai-prep-refresh-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, false, '')">
+                    <span>${t('回看明日', 'Tomorrow')}</span>
+                  </button>
+                ` : ''}
+                ${!isClosedDay ? `
+                  <button type="button" class="btn-outline ai-prep-refresh-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, true, ${escapeJsAttr(refreshTargetDate)})">
+                    ${ic('refresh')} <span>${fcLoading ? t('預測中...', 'Forecasting...') : t('重新預測', 'Refresh Forecast')}</span>
+                  </button>
+                ` : ''}
+              </div>
             </div>
             <div class="ai-prep-mech-bar">
               ${escapeHtml(t(
-                '結合近 4 週同星期銷量 × 外雙溪氣象 × 東吳行事曆；命中快取時消耗 0 Token，異常時自動降級確定性規則引擎不中斷',
-                'Combines 4-week same-weekday sales × Waishuanghsi weather × SCU calendar; 0-Token on cache hit with deterministic rule-engine fallback'
+                '結合近 4 週同星期銷量 × 外雙溪氣象 × 東吳行事曆；公休日與命中快取皆消耗 0 Token，絕不浪費額度',
+                'Combines 4-week same-weekday sales × Waishuanghsi weather × SCU calendar; 0-Token on store closed days & cache hits'
               ))}
             </div>
 
             ${fcLoading && !fc ? `
-              <div class="ai-prep-empty">${t('正在結合近 4 週同星期銷量、明日外雙溪天氣與東吳行事曆產生備料建議...', 'Loading tomorrow prep forecast...')}</div>
+              <div class="ai-prep-empty">${t('正在結合近 4 週同星期銷量、外雙溪天氣與東吳行事曆產生備料建議...', 'Loading prep forecast...')}</div>
             ` : fcError && !fc ? `
               <div class="ai-prep-empty error">${escapeHtml(fcError)}</div>
+            ` : fc && isClosedDay ? `
+              <div class="ai-prep-closed-card">
+                <div class="ai-prep-closed-icon">🛌</div>
+                <div class="ai-prep-closed-body">
+                  <div class="ai-prep-closed-title">
+                    ${escapeHtml(t(
+                      `${fc.targetDate || ''}（${fc.targetDayOfWeek || ''}）為本店公休日，免備料！`,
+                      `${fc.targetDate || ''} (${fc.targetDayOfWeek || ''}) — Store Closed (No Prep Needed)`
+                    ))}
+                  </div>
+                  <div class="ai-prep-closed-desc">
+                    ${escapeHtml(fc.weatherCalendarReason || t(
+                      '系統偵測到這天不營業，已自動跳過 AI 預測，完全不消耗任何 Token（0 Token）。',
+                      'Detected as a closed day. Skipped AI forecast automatically (0 tokens used).'
+                    ))}
+                  </div>
+                  ${(w || cal) ? `
+                    <div class="ai-prep-closed-chips">
+                      ${w ? `<span>🌤️ ${escapeHtml(w.conditionLabel || '')} ${w.tempMin}–${w.tempMax}°C · ${t('降雨', 'Rain')} ${w.rainProb}%</span>` : ''}
+                      ${cal ? `<span>📅 ${escapeHtml(cal.label || '')}</span>` : ''}
+                    </div>
+                  ` : ''}
+                </div>
+                ${fc.nextOpenDate ? `
+                  <button type="button" class="btn-tip-action ai-prep-nextopen-btn" ${fcLoading ? 'disabled' : ''} onclick="fetchMerchantAiPrepForecast(${escapeJsAttr(store.id)}, false, ${escapeJsAttr(fc.nextOpenDate)})">
+                    🔮 ${escapeHtml(t(
+                      `改預測下個營業日 (${fc.nextOpenDate} ${fc.nextOpenDow || ''})`,
+                      `Forecast Next Open Day (${fc.nextOpenDate})`
+                    ))}
+                  </button>
+                ` : ''}
+              </div>
             ` : fc ? `
               <div class="ai-prep-meta-grid">
                 <div class="ai-prep-meta-box">
@@ -9114,7 +9178,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                   <div class="ai-prep-meta-val">${escapeHtml(fc.targetDate || '')} (${escapeHtml(fc.targetDayOfWeek || '')})</div>
                 </div>
                 <div class="ai-prep-meta-box">
-                  <div class="ai-prep-meta-label">${t('外雙溪明日天氣', 'Waishuanghsi Weather')}</div>
+                  <div class="ai-prep-meta-label">${isPredictingTomorrow ? t('外雙溪明日天氣', 'Waishuanghsi Weather') : t('外雙溪當日天氣', 'Waishuanghsi Weather')}</div>
                   <div class="ai-prep-meta-val">${w ? `${escapeHtml(w.conditionLabel || '')} ${w.tempMin}–${w.tempMax}°C · ${t('降雨', 'Rain')} ${w.rainProb}%` : '—'}</div>
                 </div>
                 <div class="ai-prep-meta-box">
@@ -9122,7 +9186,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                   <div class="ai-prep-meta-val">${cal ? escapeHtml(cal.label || '正常上課日') : '—'}</div>
                 </div>
                 <div class="ai-prep-meta-box highlight">
-                  <div class="ai-prep-meta-label">${t('明日預估總單量', 'Est. Orders')}</div>
+                  <div class="ai-prep-meta-label">${isPredictingTomorrow ? t('明日預估總單量', 'Est. Orders') : t('當日預估總單量', 'Est. Orders')}</div>
                   <div class="ai-prep-meta-val accent">${Number(fc.estimatedTotalOrders || 0)} ${t('單', 'orders')}${fc.baseline && fc.baseline.avgDailyOrders ? `<small class="ai-prep-base-note"> (${t('均量', 'avg')} ${fc.baseline.avgDailyOrders})</small>` : ''}</div>
                 </div>
               </div>
@@ -9164,7 +9228,7 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
                 </div>
               ` : ''}
             ` : `
-              <div class="ai-prep-empty">${t('點擊右上角「重新預測」載入明日備料建議', 'Tap Refresh Forecast to load tomorrow prep forecast')}</div>
+              <div class="ai-prep-empty">${t('點擊右上角「重新預測」載入備料建議', 'Tap Refresh Forecast to load prep forecast')}</div>
             `}
           </div>
         `;
@@ -9182,74 +9246,128 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
         const single = ch.onlineSingle || { orders: 0, revenue: 0, aov: 0 };
         const aovDiff = (guided.orders > 0 && unguided.orders > 0) ? (guided.aov - unguided.aov) : 0;
         const aovLiftPct = (unguided.aov > 0 && aovDiff > 0) ? Math.round((aovDiff / unguided.aov) * 100) : 0;
-        const totalImpactRev = (Number(attr.systemGuidedRevenue) || 0) + (Number(attr.paidOptionAddonRevenue) || 0);
-        const srcList = Array.isArray(attr.sources) ? attr.sources : [];
-        const srcColors = {
-          checkout_impulse: '#EA580C',
-          cart_upsell: '#F97316',
-          combo_nudge: '#059669',
-          threshold_nudge: '#10B981',
-          popular_top: '#D97706',
-          ai_concierge: '#6366F1',
-          quick_reorder: '#0EA5E9',
-          group_plusone: '#EC4899',
-          group_order: '#8B5CF6',
-          menu_browse: '#64748B',
-          pos_counter: '#334155'
+        const guidedRev = Number(attr.systemGuidedRevenue) || 0;
+        const guidedQty = Number(attr.systemGuidedQty) || 0;
+        const addonRev = Number(attr.paidOptionAddonRevenue) || 0;
+        const totalImpactRev = guidedRev + addonRev;
+
+        const srcByKey = {};
+        (Array.isArray(attr.sources) ? attr.sources : []).forEach(s => {
+          if (s && s.source) srcByKey[s.source] = s;
+        });
+
+        const GUIDED_CATALOG = [
+          { key: 'popular_top', icon: '🔥', label: t('首頁「人氣必點」按的', 'Home Top 4 Popular'), color: '#D97706' },
+          { key: 'checkout_impulse', icon: '🛒', label: t('結帳前「順手帶加購區」按的', 'Checkout Quick Add-ons'), color: '#EA580C' },
+          { key: 'cart_upsell', icon: '🐾', label: t('購物車「小咪推薦加點」按的', "Cart Mimi's Picks"), color: '#F97316' },
+          { key: 'combo_nudge', icon: '🎁', label: t('組合優惠「一缺一湊單」按的', 'Combo Nudge Add-on'), color: '#059669' },
+          { key: 'threshold_nudge', icon: '🎯', label: t('滿額折抵「湊滿額進度條」按的', 'Discount Threshold Add-on'), color: '#10B981' },
+          { key: 'ai_concierge', icon: '💬', label: t('問「小咪」聊天室點進去的', 'Mimi Chat Recommendation'), color: '#6366F1' },
+          { key: 'quick_reorder', icon: '⚡', label: t('「再點一次」快速回購', '1-Tap Reorder'), color: '#0EA5E9' },
+          { key: 'group_plusone', icon: '👥', label: t('揪團訂「跟朋友 ＋1」按的', 'Group Order +1 Copy'), color: '#EC4899' }
+        ];
+        const SELF_CATALOG = [
+          { key: 'menu_browse', icon: '📱', label: t('客人自己滑菜單點的', 'Browsed Menu Directly'), color: '#64748B' },
+          { key: 'group_order', icon: '👥', label: t('揪團訂團員自己滑菜單', 'Group Member Menu Browse'), color: '#8B5CF6' },
+          { key: 'pos_counter', icon: '🖥️', label: t('現場 POS 櫃檯點的', 'In-Store POS Counter'), color: '#334155' }
+        ];
+
+        const allTotalRev = Math.max(1, (Array.isArray(attr.sources) ? attr.sources : []).reduce((s, x) => s + (Number(x.revenue) || 0), 0));
+        const selfRows = SELF_CATALOG.map(meta => {
+          const hit = srcByKey[meta.key];
+          return { ...meta, qty: hit ? Number(hit.qty) || 0 : 0, revenue: hit ? Number(hit.revenue) || 0 : 0, orderCount: hit ? Number(hit.orderCount) || 0 : 0 };
+        });
+        const guidedRows = GUIDED_CATALOG.map(meta => {
+          const hit = srcByKey[meta.key];
+          return { ...meta, qty: hit ? Number(hit.qty) || 0 : 0, revenue: hit ? Number(hit.revenue) || 0 : 0, orderCount: hit ? Number(hit.orderCount) || 0 : 0 };
+        }).sort((a, b) => b.revenue - a.revenue || b.qty - a.qty);
+
+        const selfQty = selfRows.reduce((s, r) => s + r.qty, 0);
+        const selfRev = selfRows.reduce((s, r) => s + r.revenue, 0);
+        const totalAllQty = guidedQty + selfQty;
+
+        const renderSourceRow = (r) => {
+          const pct = totalAllQty > 0 ? Math.round((r.revenue / allTotalRev) * 1000) / 10 : 0;
+          const isZero = r.qty === 0 && r.revenue === 0;
+          return `
+            <div class="attr-src-row ${isZero ? 'is-zero' : ''}">
+              <div class="attr-src-top">
+                <span class="attr-src-name">
+                  <span>${r.icon}</span>
+                  <span>${escapeHtml(r.label)}</span>
+                </span>
+                <span class="attr-src-val">
+                  ${isZero
+                    ? `<span style="color:#94A3B8; font-weight:700;">0 ${pcsUnit}</span>`
+                    : `<strong>${r.qty} ${pcsUnit}</strong> · NT$ ${r.revenue.toLocaleString()} <small>(${pct}%)</small>`}
+                </span>
+              </div>
+              <div class="attr-src-bar-track">
+                <div class="attr-src-bar-fill" style="width:${isZero ? 0 : Math.min(100, Math.max(4, pct))}%; background:${r.color};"></div>
+              </div>
+            </div>
+          `;
         };
+
         return `
           <div class="chart-card attribution-roi-card" style="margin-bottom:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
               <div>
-                <span style="font-weight:950; font-size:0.98rem; color:#0F172A;">🚀 ${t('系統增收戰報 & 餐點來源歸因（Sales Proof）', 'Revenue Attribution & System ROI Proof')}</span>
-                <div style="font-size:0.74rem; color:#64748B; font-weight:750; margin-top:2px;">${t('即時追蹤每一份餐點來自菜單自選、人氣必點、結帳順手帶、組合湊單、AI 推薦還是揪團 ＋1', 'Tracks exact dish source across menu browse, Top 4, checkout impulse, combos, AI & group +1')}</div>
+                <span style="font-weight:950; font-size:0.98rem; color:#0F172A;">📊 ${t('顧客的餐點都是從哪裡點來的？', 'Where Did Every Ordered Dish Come From?')}</span>
+                <div style="font-size:0.76rem; color:#64748B; font-weight:750; margin-top:2px;">${t('幫老闆一眼看懂：哪些是「系統幫你多推銷的」、哪些是「客人自己滑菜單或現場點的」', 'See at a glance what MealFlow upsold vs. what customers browsed on their own')}</div>
               </div>
-              <button type="button" class="btn-tip-action" style="padding:6px 12px; font-size:0.76rem; background:#0F172A;" onclick="copyMerchantSalesProofReport(${escapeJsAttr(store.name)}, ${escapeJsAttr(startDate)}, ${escapeJsAttr(endDate)})">📋 ${t('複製店家推廣戰報', 'Copy Sales Proof')}</button>
+              <button type="button" class="btn-tip-action" style="padding:6px 12px; font-size:0.76rem; background:#0F172A;" onclick="copyMerchantSalesProofReport(${escapeJsAttr(store.name)}, ${escapeJsAttr(startDate)}, ${escapeJsAttr(endDate)})">📋 ${t('複製給店家的成績單', 'Copy Sales Report')}</button>
             </div>
 
             <div class="attribution-kpi-strip">
               <div class="attribution-kpi-box accent">
-                <div class="attribution-kpi-lbl">${t('系統主動導購＋加料增收', 'System-Driven + Add-on Revenue')}</div>
+                <div class="attribution-kpi-lbl">✨ ${t('系統幫你多賣的業績', 'Extra Sales From MealFlow')}</div>
                 <div class="attribution-kpi-val">NT$ ${totalImpactRev.toLocaleString()}</div>
-                <div class="attribution-kpi-sub">${t(`導購 $${(attr.systemGuidedRevenue || 0).toLocaleString()} (${attr.systemGuidedShareOfOnlinePct || 0}%) · 加料 $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`, `Guided $${(attr.systemGuidedRevenue || 0).toLocaleString()} · Add-on $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`)}</div>
+                <div class="attribution-kpi-sub">${t(`推薦位置多賣 $${guidedRev.toLocaleString()}（${guidedQty} 份）＋ 客製加料多賣 $${addonRev.toLocaleString()}`, `Recommendations $${guidedRev.toLocaleString()} (${guidedQty}) + Paid Add-ons $${addonRev.toLocaleString()}`)}</div>
               </div>
               <div class="attribution-kpi-box">
-                <div class="attribution-kpi-lbl">${t('加購／導購單 vs 一般單均消', 'Guided vs Unguided AOV')}</div>
-                <div class="attribution-kpi-val" style="color:#059669;">${guided.orders > 0 ? `NT$ ${guided.aov}` : '—'}${aovDiff > 0 ? ` <small style="font-size:0.76rem; color:#059669;">(+$${aovDiff} / +${aovLiftPct}%)</small>` : ''}</div>
-                <div class="attribution-kpi-sub">${t(`有加購 ${guided.orders} 單 · 一般線上 ${unguided.orders} 單 (均 $${unguided.aov})`, `Guided ${guided.orders} · Plain ${unguided.orders} (avg $${unguided.aov})`)}</div>
+                <div class="attribution-kpi-lbl">💰 ${t('有加購／加料 vs 只自己滑菜單', 'With Add-ons vs Plain Orders')}</div>
+                <div class="attribution-kpi-val" style="color:#059669;">
+                  ${guided.orders > 0
+                    ? (aovDiff > 0 ? t(`每單多花 +$${aovDiff}`, `+$${aovDiff} / order`) : `NT$ ${guided.aov}`)
+                    : t('尚無加購單', 'No data yet')}
+                  ${aovLiftPct > 0 ? ` <small style="font-size:0.76rem; color:#059669;">(+${aovLiftPct}%)</small>` : ''}
+                </div>
+                <div class="attribution-kpi-sub">${t(`有加購／加料平均花 $${guided.aov}（${guided.orders} 單）｜單純自己點平均花 $${unguided.aov}（${unguided.orders} 單）`, `Add-on avg $${guided.aov} (${guided.orders}) | Plain avg $${unguided.aov} (${unguided.orders})`)}</div>
               </div>
               <div class="attribution-kpi-box">
-                <div class="attribution-kpi-lbl">${t('揪團單 vs 單人單均消', 'Group vs Single Online AOV')}</div>
-                <div class="attribution-kpi-val" style="color:#7C3AED;">${grp.orders > 0 ? `NT$ ${grp.aov}` : '—'}</div>
-                <div class="attribution-kpi-sub">${t(`揪團 ${grp.orders} 團 · 單人線上 ${single.orders} 單 (均 $${single.aov})`, `Group ${grp.orders} · Single ${single.orders} (avg $${single.aov})`)}</div>
+                <div class="attribution-kpi-lbl">👥 ${t('揪團訂 vs 單人線上點', 'Group Order vs Solo Online')}</div>
+                <div class="attribution-kpi-val" style="color:#7C3AED;">${grp.orders > 0 ? `NT$ ${grp.aov} / ${t('團', 'grp')}` : t('此區間無揪團', 'No groups yet')}</div>
+                <div class="attribution-kpi-sub">${t(`揪團 ${grp.orders} 團（均 $${grp.aov}）｜單人線上 ${single.orders} 單（均 $${single.aov}）`, `Group ${grp.orders} (avg $${grp.aov}) | Solo ${single.orders} (avg $${single.aov})`)}</div>
               </div>
             </div>
 
-            ${srcList.length === 0 ? `
-              <div style="font-size:0.8rem; color:var(--text-muted); padding:10px 0;">${t('此區間尚無已付款訂單來源紀錄，下筆線上點餐起將自動記錄每份餐點來源！', 'No paid attribution records in this period yet.')}</div>
-            ` : `
-              <div style="display:flex; flex-direction:column; gap:7px; margin-top:10px;">
-                ${srcList.map(s => {
-                  const clr = srcColors[s.source] || '#475569';
-                  return `
-                    <div>
-                      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.79rem; font-weight:850; margin-bottom:3px;">
-                        <span style="display:inline-flex; align-items:center; gap:6px;">
-                          <span style="width:9px; height:9px; border-radius:3px; background:${clr}; flex-shrink:0;"></span>
-                          <span>${escapeHtml(s.label)}</span>
-                          ${s.isSystemGuided ? `<span style="font-size:0.66rem; font-weight:900; background:#FFF7ED; color:#C2410C; border:1px solid #FED7AA; padding:1px 6px; border-radius:999px;">系統導購</span>` : ''}
-                          <span style="font-size:0.72rem; color:#64748B; font-weight:700;">(${s.qty}${pcsUnit} · ${s.orderCount}單)</span>
-                        </span>
-                        <span style="color:#0F172A; white-space:nowrap;">NT$ ${Number(s.revenue || 0).toLocaleString()} (${s.sharePct}%)</span>
-                      </div>
-                      <div style="height:7px; background:#F1F5F9; border-radius:999px; overflow:hidden;">
-                        <div style="height:100%; width:${Math.min(100, Math.max(2, Number(s.sharePct) || 0))}%; background:${clr}; border-radius:999px;"></div>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
+            <div class="attr-plain-grid">
+              <div class="attr-group-block guided">
+                <div class="attr-group-head">
+                  <span>✨ ${t('系統幫忙推銷來的', 'Sold via MealFlow Prompts')}</span>
+                  <strong>${guidedQty} ${pcsUnit} · NT$ ${guidedRev.toLocaleString()}</strong>
+                </div>
+                <div class="attr-src-list">
+                  ${guidedRows.map(renderSourceRow).join('')}
+                </div>
               </div>
-            `}
+              <div class="attr-group-block self">
+                <div class="attr-group-head">
+                  <span>📖 ${t('客人自己點 / 現場櫃檯', 'Customer Self-Browse / POS')}</span>
+                  <strong>${selfQty} ${pcsUnit} · NT$ ${selfRev.toLocaleString()}</strong>
+                </div>
+                <div class="attr-src-list">
+                  ${selfRows.map(renderSourceRow).join('')}
+                </div>
+                <div class="attr-plain-footnote">
+                  💡 ${escapeHtml(t(
+                    '小提醒：舊訂單（本追蹤功能上線前）沒有來源記錄，都會歸在「客人自己滑菜單點的」；即日起每筆新訂單只要客人點了人氣必點、順手帶、小咪推薦或揪團＋1，左邊就會立刻跳出數字！',
+                    'Note: Legacy orders placed before tracking launched default to Menu Browse. Every new order from now on tracks exact source automatically.'
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         `;
       })()}
@@ -9626,7 +9744,7 @@ function renderMerchantMenuFilteredCardsHtml(store, menusWithOrigIdxInput = null
         return `<span class="mgr-menu-i18n-badge" title="${escapeHtml(preview)}">7 語</span>`;
       }
       if (langVals.en && langVals.ja && langVals.ko) {
-        const preview3 = `${langVals.en} / ${langVals.ja} / ${langVals.ko}（尚缺法／馬／越／印，可點上方小咪一鍵翻譯補齊）`;
+        const preview3 = `${langVals.en} / ${langVals.ja} / ${langVals.ko}（尚缺法／馬／越／印，可點上方 AI 翻譯菜單補齊）`;
         return `<span class="mgr-menu-i18n-badge" style="background:#FEF3C7; color:#92400E; border-color:#FDE68A;" title="${escapeHtml(preview3)}">3 語</span>`;
       }
       return '';
@@ -9799,9 +9917,9 @@ function renderMerchantSettingsPanel(store) {
         <div class="settings-section-card">
           <div class="settings-section-head">
             <h3 class="settings-section-title">${t('新增餐點', 'Add Menu Item', 'メニューを追加', '메뉴 추가')}</h3>
-            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)" title="${t('由小咪自動將全店菜名、分類、客製選項與組合優惠補齊 7 國多語（英／日／韓／法／馬／越／印），已翻譯品項不重複消耗額度', 'Mimi auto-translates all dishes, categories, options & combos into 7 languages')}">
+            <button type="button" class="btn-outline ai-translate-menu-btn" ${state.aiMenuTranslating ? 'disabled' : ''} onclick="runAiTranslateStoreMenu(false)" title="${t('由 AI 自動將全店菜名、分類、客製選項與組合優惠補齊 7 國多語（英／日／韓／法／馬／越／印），已翻譯品項不重複消耗額度', 'AI auto-translates all dishes, categories, options & combos into 7 languages')}">
               ${typeof mfIcon === 'function' ? mfIcon('globe') : ''}
-              <span>${state.aiMenuTranslating ? t('小咪 7 國多語翻譯中...', 'Mimi Translating (7 langs)...', 'ミミ多言語翻訳中...', '미미 7개국어 번역 중...') : t('小咪一鍵翻譯菜單（7 國多語）', 'Mimi Translate Menu (7 Langs)', 'ミミ7言語一括翻訳', '미미 7개국어 메뉴 번역')}</span>
+              <span>${state.aiMenuTranslating ? t('AI 翻譯菜單中...', 'AI Translating Menu...', 'AIメニュー翻訳中...', 'AI 메뉴 번역 중...') : t('AI 翻譯菜單', 'AI Translate Menu', 'AIメニュー翻訳', 'AI 메뉴 번역')}</span>
             </button>
           </div>
           ${(function () {
@@ -9845,7 +9963,7 @@ function renderMerchantSettingsPanel(store) {
 
         <details class="settings-accordion">
           <summary>
-            <span>${t('小咪視覺菜單辨識', 'Mimi Menu Scan', 'ミミ写真メニュー認識', '미미 사진 메뉴 인식')}<span class="settings-accordion-meta">${t('拍照上傳或貼上文字批次匯入', 'Import by photo or text', '写真やテキストから一括登録', '사진 또는 텍스트 일괄 등록')}</span></span>
+            <span>${t('AI 菜單辨識', 'AI Menu Scan', 'AIメニュー認識', 'AI 메뉴 인식')}<span class="settings-accordion-meta">${t('拍照上傳或貼上文字批次匯入', 'Import by photo or text', '写真やテキストから一括登録', '사진 또는 텍스트 일괄 등록')}</span></span>
           </summary>
           <div class="settings-accordion-body">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">

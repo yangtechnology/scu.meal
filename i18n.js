@@ -1572,6 +1572,17 @@ const MEALFLOW_8LANG_PHRASES = {
   '小咪已自動將備註翻譯為中文給廚房': { en: 'Mimi auto-translated your note to Chinese for the kitchen', ja: 'ミミがメモを厨房向けの中国語に自動翻訳しました', ko: '미미가 메모를 주방용 중국어로 자동 번역했어요', fr: 'Mimi a traduit votre note en chinois pour la cuisine', ms: 'Mimi menterjemah nota anda ke Bahasa Cina untuk dapur', vi: 'Mimi đã tự động dịch ghi chú sang tiếng Trung cho bếp', id: 'Mimi otomatis menerjemahkan catatanmu ke Mandarin untuk dapur' },
   '可用任何語言輸入備註，送出後小咪會自動翻譯成中文給廚房！': { en: 'Type in any language — Mimi auto-translates it to Chinese for the kitchen!', ja: '日本語で入力OK！送信後にミミが厨房向けの中国語へ自動翻訳します', ko: '한국어로 입력해도 돼요! 주문 시 미미가 주방용 중국어로 자동 번역합니다', fr: 'Écrivez dans votre langue : Mimi traduira automatiquement en chinois pour la cuisine !', ms: 'Tulis dalam mana-mana bahasa — Mimi akan terjemah automatik ke Bahasa Cina untuk dapur!', vi: 'Nhập bằng tiếng Việt thoải mái — Mimi sẽ tự dịch sang tiếng Trung cho bếp!', id: 'Tulis dalam bahasa apa saja — Mimi akan otomatis menerjemahkan ke Mandarin untuk dapur!' },
   '10分鐘內快取': { en: 'Ready in 10 min', ja: '10分以内で受取', ko: '10분 이내 픽업', fr: 'Prêt en 10 min', ms: 'Siap dlm 10 min', vi: 'Nhận trong 10 phút', id: 'Siap dlm 10 mnt' },
+  '你是誰？': { en: 'Who are you?', ja: 'あなたは誰？', ko: '너는 누구야?', fr: 'Qui es-tu ?', ms: 'Siapa kamu?', vi: 'Bạn là ai?', id: 'Kamu siapa?' },
+  '● 在線中 · 你的 MealFlow 專屬點餐小管家': { en: '● Online · Your MealFlow AI Meal Buddy', ja: '● オンライン · MealFlow専属AIアシスタント', ko: '● 온라인 · MealFlow 전용 AI 도우미', fr: '● En ligne · Votre assistante IA MealFlow', ms: '● Dalam talian · Pembantu AI MealFlow anda', vi: '● Trực tuyến · Trợ lý AI MealFlow của bạn', id: '● Online · Asisten AI MealFlow kamu' },
+  '傳訊息給小咪...': { en: 'Message Mimi...', ja: 'ミミにメッセージ…', ko: '미미에게 메시지 보내기...', fr: 'Écrire à Mimi...', ms: 'Mesej Mimi...', vi: 'Nhắn tin cho Mimi...', id: 'Kirim pesan ke Mimi...' },
+  'LINE 綁定通知': { en: 'LINE Pickup Alerts', ja: 'LINE受取通知連携', ko: 'LINE 픽업 알림 연동', fr: 'Alertes LINE', ms: 'Notifikasi LINE', vi: 'Thông báo LINE', id: 'Notifikasi LINE' },
+  'MealFlow 即時取餐提醒': { en: 'MealFlow Live Pickup Alert', ja: 'MealFlow即時受取アラート', ko: 'MealFlow 실시간 픽업 알림', fr: 'Alerte retrait MealFlow', ms: 'Amaran Ambil MealFlow', vi: 'Thông báo nhận món MealFlow', id: 'Notifikasi Ambil MealFlow' },
+  '餐點做好，LINE 立刻通知你！': { en: 'Get a LINE Alert When Ready!', ja: '完成したらLINEですぐ通知！', ko: '조리 완료 시 LINE으로 즉시 알림!', fr: 'Alerte LINE dès que c’est prêt !', ms: 'Terima notifikasi LINE sebaik siap!', vi: 'Nhận thông báo LINE ngay khi món xong!', id: 'Dapat notif LINE begitu pesanan siap!' },
+  '按一下按鈕即可完成綁定，不用再一直盯著螢幕等叫號。': { en: 'One tap to connect — no need to stare at the screen waiting.', ja: 'ワンタップで連携完了。画面を見続けなくてOK！', ko: '버튼 한 번으로 연동 끝! 화면을 계속 볼 필요 없어요.', fr: 'Un clic suffit, plus besoin de surveiller l’écran.', ms: 'Satu ketik sahaja — tak perlu tunggu depan skrin.', vi: 'Chỉ 1 chạm để liên kết — không cần nhìn màn hình chờ.', id: 'Cukup 1 ketuk — tak perlu pantau layar terus.' },
+  '使用 LINE 一鍵綁定': { en: 'Bind with LINE (1-Tap)', ja: 'LINEでワンタップ連携', ko: 'LINE으로 원클릭 연동', fr: 'Lier avec LINE (1 clic)', ms: 'Paut dengan LINE (1 Ketik)', vi: 'Liên kết LINE (1 chạm)', id: 'Tautkan LINE (1 Ketuk)' },
+  '改用 Email 通知／進階設定（選填）': { en: 'Use Email / Advanced Settings (Optional)', ja: 'メール通知・詳細設定（任意）', ko: '이메일 알림 / 고급 설정 (선택)', fr: 'Email / Paramètres avancés (optionnel)', ms: 'Guna Emel / Tetapan Lanjutan (Pilihan)', vi: 'Dùng Email / Cài đặt nâng cao (Tùy chọn)', id: 'Pakai Email / Pengaturan Lanjutan (Opsional)' },
+  'AI 翻譯菜單': { en: 'AI Translate Menu', ja: 'AIメニュー翻訳', ko: 'AI 메뉴 번역', fr: 'Traduction IA du menu', ms: 'Terjemah Menu AI', vi: 'Dịch thực đơn AI', id: 'Terjemahkan Menu AI' },
+  'AI 菜單辨識': { en: 'AI Menu Scan', ja: 'AIメニュー認識', ko: 'AI 메뉴 인식', fr: 'Scan IA du menu', ms: 'Imbas Menu AI', vi: 'Nhận diện thực đơn AI', id: 'Pindai Menu AI' },
   '100元內超值': { en: 'Under NT$100', ja: 'NT$100以内', ko: 'NT$100 이하', fr: 'Moins de NT$100', ms: 'Bawah NT$100', vi: 'Dưới NT$100', id: 'Di bawah NT$100' },
   '高蛋白大份量': { en: 'High Protein', ja: '高タンパク大盛', ko: '고단백 푸짐하게', fr: 'Riche en protéines', ms: 'Tinggi Protein', vi: 'Nhiều đạm no lâu', id: 'Tinggi Protein' },
   '辣味免排隊': { en: 'Spicy & Fast', ja: 'ピリ辛・待ちなし', ko: '매콤 & 빠른 픽업', fr: 'Épicé & Rapide', ms: 'Pedas & Cepat', vi: 'Cay & Không chờ', id: 'Pedas & Cepat' },
@@ -3219,7 +3230,11 @@ function syncHeaderLanguageControls() {
   const lookupBtn = document.getElementById('btnOpenOrderLookup');
   if (lookupBtn) lookupBtn.innerHTML = iconHtml('search') + t('查單', 'Lookup', '照会', '조회');
   const advisorBtn = document.getElementById('btnOpenAiAdvisor');
-  if (advisorBtn) advisorBtn.innerHTML = iconHtml('sparkles') + t('問問小咪', 'Ask Mimi', 'ミミに聞く', '미미에게 묻기');
+  if (advisorBtn) {
+    const fallbackRoot = (typeof window !== 'undefined' && window.location && /\/(order|store)(\/|$)/i.test(window.location.pathname || '')) ? '../' : './';
+    const mimiSrc = typeof window.getMimiAvatarUrl === 'function' ? window.getMimiAvatarUrl() : `${fallbackRoot}mimi-avatar.jpg`;
+    advisorBtn.innerHTML = `<img src="${mimiSrc}" alt="小咪" class="mimi-btn-avatar"> ` + t('問問小咪', 'Ask Mimi', 'ミミに聞く', '미미에게 묻기');
+  }
   const boardBtn = document.getElementById('headerPickupBoardBtn');
   if (boardBtn) boardBtn.innerHTML = iconHtml('tv') + t('叫號看板', 'Call Board', '呼出ボード', '호출 전광판');
 
