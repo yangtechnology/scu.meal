@@ -727,6 +727,7 @@ function normalizeOrderItemEntry(rawItem) {
     lineSubtotal,
     selections,
     itemNote,
+    addSource: String(rawItem.addSource || '').trim().toLowerCase() || '',
     isGift: Boolean(rawItem.isGift || unitPrice === 0),
     snapshotAtTs: Number(rawItem.snapshotAtTs || 0)
   };
@@ -3320,7 +3321,7 @@ function ensureSharedModalsMounted() {
 
   if (!document.getElementById('optionsModal')) {
     document.body.insertAdjacentHTML('beforeend', `
-      <div id="optionsModal" class="modal-overlay" onclick="if(event.target===this) closeOptionsModal()">
+      <div id="optionsModal" class="modal-overlay" style="z-index:1420;" onclick="if(event.target===this) closeOptionsModal()">
         <div class="modal-card">
           <div class="modal-header">
             <div>
@@ -5012,6 +5013,12 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
         popularMenuIds: Array.isArray(cloudStore.popularMenuIds)
           ? cloudStore.popularMenuIds.map(id => String(id || '').trim()).filter(Boolean)
           : (localMatch && Array.isArray(localMatch.popularMenuIds) ? localMatch.popularMenuIds : []),
+        popularAddonLabels: Array.isArray(cloudStore.popularAddonLabels)
+          ? cloudStore.popularAddonLabels.map(s => String(s || '').trim()).filter(Boolean)
+          : (localMatch && Array.isArray(localMatch.popularAddonLabels) ? localMatch.popularAddonLabels : []),
+        checkoutImpulseMenuIds: Array.isArray(cloudStore.checkoutImpulseMenuIds)
+          ? cloudStore.checkoutImpulseMenuIds.map(id => String(id || '').trim()).filter(Boolean).slice(0, 6)
+          : (localMatch && Array.isArray(localMatch.checkoutImpulseMenuIds) ? localMatch.checkoutImpulseMenuIds : []),
         i18nDict: (cloudStore.i18nDict && typeof cloudStore.i18nDict === 'object' && !Array.isArray(cloudStore.i18nDict))
           ? cloudStore.i18nDict
           : ((localMatch && localMatch.i18nDict && typeof localMatch.i18nDict === 'object' && !Array.isArray(localMatch.i18nDict)) ? localMatch.i18nDict : {}),
@@ -6563,7 +6570,7 @@ function renderPortalView() {
 }
 
 // ==================== 2. 學生掃碼點餐頁 (/order/) ====================
-function enterStoreOrdering(storeId, autoOpenMenuId = null) {
+function enterStoreOrdering(storeId, autoOpenMenuId = null, autoAddSource = '') {
   const store = state.stores.find(s => s.id === storeId);
   if (!store) return;
 
@@ -6583,6 +6590,7 @@ function enterStoreOrdering(storeId, autoOpenMenuId = null) {
     state.checkoutCouponCode = '';
     state.checkoutFriedBagPref = '';
     state.checkoutNote = '';
+    state.userPinnedBellSlotTs = 0;
     state.currentCartRequestId = null;
     state.cartStep = 1;
     state.cartOpenNoteIdx = -1;
@@ -6617,7 +6625,7 @@ function enterStoreOrdering(storeId, autoOpenMenuId = null) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
   if (autoOpenMenuId) {
-    setTimeout(() => handleMenuItemClick(autoOpenMenuId, false), 180);
+    setTimeout(() => handleMenuItemClick(autoOpenMenuId, false, autoAddSource || 'menu_browse'), 180);
   }
 }
 
@@ -7017,15 +7025,45 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
     </div>
   ` : '';
 
+  const popularIdsForBadges = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
+  const activeGroupForMenu = (typeof getActiveGroupOrderForStore === 'function') ? getActiveGroupOrderForStore(store.id) : null;
+  const groupPickedCountByMenuId = {};
+  if (activeGroupForMenu && activeGroupForMenu.members && typeof activeGroupForMenu.members === 'object') {
+    Object.values(activeGroupForMenu.members).forEach(m => {
+      if (!m || !Array.isArray(m.items)) return;
+      const seenForMember = new Set();
+      m.items.forEach(it => {
+        const mid = String(it && it.id || '');
+        if (mid && !seenForMember.has(mid)) {
+          seenForMember.add(mid);
+          groupPickedCountByMenuId[mid] = (groupPickedCountByMenuId[mid] || 0) + 1;
+        }
+      });
+    });
+  }
+
   let menuGroupsHtml = '';
   if (items.length === 0) {
     menuGroupsHtml = `<p style="text-align:center; color:var(--text-muted); padding:40px 0;">${t('此餐廳目前尚無供應品項', 'No menu items available right now')}</p>`;
   } else if (filteredItems.length === 0) {
+    const fallbackRecs = items.filter(m => !m.soldOut).sort((a, b) => {
+      const pa = popularIdsForBadges.indexOf(String(a.id));
+      const pb = popularIdsForBadges.indexOf(String(b.id));
+      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
+    }).slice(0, 3);
     menuGroupsHtml = `
-      <div style="text-align:center; color:var(--text-muted); padding:36px 16px; background:#FFFFFF; border-radius:16px; border:1px dashed var(--border);">
+      <div style="text-align:center; color:var(--text-muted); padding:30px 16px; background:#FFFFFF; border-radius:16px; border:1px dashed var(--border);">
         <div style="font-size:1.8rem; margin-bottom:6px; color:#94A3B8;">${typeof mfIcon === 'function' ? mfIcon('search', 'mf-icon-xl') : ''}</div>
         <div style="font-weight:800; margin-bottom:8px;">${t(`找不到符合「${escapeHtml(state.studentMenuSearch || state.studentMenuCategory)}」的餐點`, 'No matching dishes found')}</div>
         <button type="button" class="filter-chip" onclick="state.studentMenuCategory='全部'; state.studentMenuSearch=''; renderInStoreMenuCards();">${t('顯示全部餐點', 'Show All Dishes')}</button>
+        ${fallbackRecs.length > 0 ? `
+          <div style="margin-top:16px; padding-top:12px; border-top:1px dashed #E2E8F0; text-align:left;">
+            <div style="font-size:0.78rem; font-weight:900; color:#475569; margin-bottom:8px;">🔥 ${t('大家都在點的人氣餐點：', 'Popular picks instead:')}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              ${fallbackRecs.map(fm => `<button type="button" class="cart-threshold-chip" onclick="handleMenuItemClick(${escapeJsAttr(fm.id)}, false, 'popular_top')">＋ <span data-dish-name="1">${escapeHtml(trDishName(fm))}</span> <strong>$${fm.price}</strong></button>`).join('')}
+            </div>
+          </div>
+        ` : ''}
       </div>
     `;
   } else {
@@ -7088,7 +7126,12 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
                         <h4 data-dish-name="1" style="font-size:1.02rem; font-weight:850; color:var(--text-primary); letter-spacing:-0.01em;">${escapeHtml(displayDishName)}</h4>
                         ${isSoldOut
                           ? `<span class="sold-out-ribbon">${t('已售罄', 'Sold Out', '完売', '품절')}</span>`
-                          : (item.tag ? `<span style="font-size:0.7rem; font-weight:800; background:linear-gradient(135deg, #FFF3EE 0%, #FFEDD5 100%); color:#C2410C; border:1px solid #FED7AA; padding:2px 8px; border-radius:999px;">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(item.tag) : item.tag))}</span>` : '')}
+                          : (item.tag
+                              ? `<span style="font-size:0.7rem; font-weight:800; background:linear-gradient(135deg, #FFF3EE 0%, #FFEDD5 100%); color:#C2410C; border:1px solid #FED7AA; padding:2px 8px; border-radius:999px;">${escapeHtml(trTerm(typeof stripEmoji === 'function' ? stripEmoji(item.tag) : item.tag))}</span>`
+                              : (popularIdsForBadges.includes(String(item.id)) ? `<span class="menu-hot-badge">🔥 ${t('本週熱銷', 'Hot')}</span>` : ''))}
+                        ${!isSoldOut && groupPickedCountByMenuId[String(item.id)] > 0
+                          ? `<span class="menu-group-picked-pill">👥 ${t(`${groupPickedCountByMenuId[String(item.id)]}位團友已點`, `${groupPickedCountByMenuId[String(item.id)]} in group`)}</span>`
+                          : ''}
                         ${!isSoldOut && Number(item.dailyLimit) > 0 && item.remainingToday !== null && item.remainingToday !== undefined
                           ? `<span style="font-size:0.7rem; font-weight:900; background:#FEF2F2; color:#DC2626; border:1px solid #FECACA; padding:2px 8px; border-radius:999px;">${t(`剩 ${item.remainingToday} 份`, `${item.remainingToday} left`, `残${item.remainingToday}`, `${item.remainingToday}개 남음`)}</span>`
                           : ''}
@@ -7142,7 +7185,7 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
  ${t(`會員 ${state.memberProfile.points || 0} 點`, `Member ${state.memberProfile.points || 0} pts`, `会員 ${state.memberProfile.points || 0}pt`, `회원 ${state.memberProfile.points || 0}P`)}${storeFavDishes.length > 0 ? `・${t('常點快選', 'Quick Reorder', 'いつもの注文', '자주 시킨 메뉴')}：` : ''}
       </span>
       ${storeFavDishes.map(m => `
-        <button type="button" class="member-reorder-chip" data-dish-name="1" onclick="handleMenuItemClick(${escapeJsAttr(m.id)}, false)">${escapeHtml(trDishName(m))} $${m.price}</button>
+        <button type="button" class="member-reorder-chip" data-dish-name="1" onclick="handleMenuItemClick(${escapeJsAttr(m.id)}, false, 'quick_reorder')">${escapeHtml(trDishName(m))} $${m.price}</button>
       `).join('')}
     </div>
   ` : '';
@@ -7189,12 +7232,12 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
       </div>
       <div class="popular-top4-row">
         ${popularTopMenus.slice(0, 4).map((m, pIdx) => `
-          <div class="popular-top4-card" onclick="${isStorePausedBanner ? '' : `handleMenuItemClick(${escapeJsAttr(m.id)}, false)`}">
+          <div class="popular-top4-card" onclick="${isStorePausedBanner ? '' : `handleMenuItemClick(${escapeJsAttr(m.id)}, false, 'popular_top')`}">
             <div class="popular-top4-rank">TOP ${pIdx + 1}</div>
             <div data-dish-name="1" class="popular-top4-name">${escapeHtml(trDishName(m))}</div>
             <div class="popular-top4-foot">
               <span class="popular-top4-price">NT$ ${m.price}</span>
-              <button type="button" class="popular-top4-add" ${isStorePausedBanner ? 'disabled' : ''} onclick="event.stopPropagation(); handleMenuItemClick(${escapeJsAttr(m.id)}, false)" aria-label="${t('加入', 'Add')}">＋</button>
+              <button type="button" class="popular-top4-add" ${isStorePausedBanner ? 'disabled' : ''} onclick="event.stopPropagation(); handleMenuItemClick(${escapeJsAttr(m.id)}, false, 'popular_top')" aria-label="${t('加入', 'Add')}">＋</button>
             </div>
           </div>
         `).join('')}
@@ -7270,6 +7313,8 @@ function renderInStoreMenuCards(onlyUpdateGrid = false) {
         `;
       })() : ''}
       ${memberReorderBarHtml}
+      ${typeof renderLocalQuickReorderBarHtml === 'function' ? renderLocalQuickReorderBarHtml(store) : ''}
+      ${typeof renderCampusBellBannerShortcutHtml === 'function' ? renderCampusBellBannerShortcutHtml(store) : ''}
       <div id="groupOrderActiveStripMount">${typeof renderGroupOrderActiveStripHtml === 'function' ? renderGroupOrderActiveStripHtml(store) : ''}</div>
       <div style="display:flex; align-items:center; gap:12px;">
         <div class="store-avatar-lg" style="font-size:2rem; background:linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%); border:1.5px solid #FED7AA; width:54px; height:54px; border-radius:14px; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
@@ -7386,7 +7431,7 @@ function isXpInlineModCategory(catName) {
   return c.includes('飯捲') || c.includes('蔥抓');
 }
 
-function handleMenuItemClick(itemId, isPos = false) {
+function handleMenuItemClick(itemId, isPos = false, addSource = '') {
   const storeId = isPos ? state.merchantStoreId : state.selectedStoreId;
   const store = state.stores.find(s => s.id === storeId);
   if (!store) return;
@@ -7425,17 +7470,20 @@ function handleMenuItemClick(itemId, isPos = false) {
 
   state.isPosConfiguring = isPos;
   state.editingCartIndex = -1;
+  state.pendingAddSource = isPos ? 'pos_counter' : (String(addSource || '').trim().toLowerCase() || 'menu_browse');
 
   if (item.options && Object.keys(item.options).length > 0) {
     state.configuringItem = item;
     openOptionsModal(item, null);
   } else {
-    addSimpleItemToCart(item, isPos);
+    addSimpleItemToCart(item, isPos, state.pendingAddSource);
   }
 }
 
-function addSimpleItemToCart(item, isPos) {
+function addSimpleItemToCart(item, isPos, explicitSource = '') {
   const addQty = isPos ? Math.max(1, Number(state.posQtyMultiplier) || 1) : 1;
+  const resolvedSource = isPos ? 'pos_counter' : (String(explicitSource || state.pendingAddSource || 'menu_browse').trim().toLowerCase() || 'menu_browse');
+  state.pendingAddSource = '';
   const newItemObj = {
     id: item.id,
     category: item.category || '招牌主餐',
@@ -7444,7 +7492,8 @@ function addSimpleItemToCart(item, isPos) {
     basePrice: item.price,
     price: item.price,
     qty: addQty,
-    selections: {}
+    selections: {},
+    addSource: resolvedSource
   };
   if (isPos) {
     mergeOrPushCartItem(state.posCart, newItemObj, -1);
@@ -7566,6 +7615,15 @@ function openOptionsModal(item, prefilledSelections = null) {
     let firstAvailIdx = choicesArray.findIndex(c => !c.soldOut);
     if (firstAvailIdx < 0) firstAvailIdx = 0;
 
+    const curOptStore = state.stores.find(s => s.id === (state.isPosConfiguring ? state.merchantStoreId : state.selectedStoreId));
+    const popAddonsSet = new Set(Array.isArray(curOptStore && curOptStore.popularAddonLabels) ? curOptStore.popularAddonLabels : []);
+    const isHotPaidAddon = (chObj) => {
+      if (!chObj || chObj.soldOut || Number(chObj.extra) <= 0 || state.isPosConfiguring) return false;
+      if (popAddonsSet.size > 0) return popAddonsSet.has(chObj.label);
+      return /(起司|起士|加蛋|荷包蛋|溏心蛋|加大|加飯|加麵|加肉|培根|泡菜|Cheese|Egg)/i.test(chObj.label);
+    };
+    const hotAddonBadgeText = isRadio ? t('最多人點', 'Most Picked') : t('最多人加', 'Popular');
+
     let choicesHtml = '';
     if (isQty) {
       const perChoiceCap = Math.max(1, parseInt((grp && grp.maxPerChoice) || 5, 10) || 5);
@@ -7574,8 +7632,9 @@ function openOptionsModal(item, prefilledSelections = null) {
         const initQty = ch.soldOut ? 0 : Math.min(effectiveRowMax, prefilledQtyMap[ch.label] || 0);
         return `
           <div class="option-label-row opt-qty-row ${initQty > 0 ? 'checked' : ''}" data-group="${escapeHtml(optName)}" data-label="${escapeHtml(ch.label)}" data-extra="${ch.extra}" data-qty="${initQty}" data-max-qty="${effectiveRowMax}" data-group-max="${maxSel}" style="${ch.soldOut ? 'opacity:0.5; background:#F1F5F9;' : ''}">
-            <div style="display:flex; align-items:center; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span style="font-weight:750; color:var(--text-primary); ${ch.soldOut ? 'text-decoration:line-through;' : ''}">${escapeHtml(trTerm(ch.label))}</span>
+              ${isHotPaidAddon(ch) ? `<span class="opt-popular-addon-pill">🔥 ${hotAddonBadgeText}</span>` : ''}
               ${ch.extra > 0 ? `<span style="font-weight:800; color:var(--brand); font-size:0.84rem;">+NT$${ch.extra}/份</span>` : ''}
               ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out', '売切れ', '품절')}</span>` : ''}
             </div>
@@ -7633,6 +7692,7 @@ function openOptionsModal(item, prefilledSelections = null) {
               <div style="display:flex; align-items:center; gap:10px;">
                 <input type="${inputType}" name="optgrp-${escapeHtml(optName)}" value="${escapeHtml(ch.label)}" data-extra="${ch.extra}" data-soldout="${ch.soldOut ? '1' : '0'}" data-subbox="${hasSub ? subBoxId : ''}" ${isChecked ? 'checked' : ''} ${ch.soldOut ? 'disabled' : ''} onchange="checkModalSelections()" style="width:18px; height:18px; accent-color:var(--brand);">
                 <span style="font-weight:700; color:var(--text-primary); ${ch.soldOut ? 'text-decoration:line-through;' : ''}">${escapeHtml(trTerm(ch.label))}</span>
+                ${isHotPaidAddon(ch) ? `<span class="opt-popular-addon-pill">🔥 ${hotAddonBadgeText}</span>` : ''}
                 ${ch.soldOut ? `<span style="font-size:0.7rem; font-weight:900; background:#FEE2E2; color:#DC2626; padding:1px 6px; border-radius:4px;">${t('已售罄', 'Sold Out', '売切れ', '품절')}</span>` : ''}
               </div>
               ${ch.extra > 0 ? `<span style="font-weight:800; color:var(--brand); font-size:0.86rem;">+NT$${ch.extra}</span>` : ''}
@@ -7841,6 +7901,13 @@ function confirmOptionsModal() {
     : addQty;
 
   const itemNoteVal = String(document.getElementById('optItemNoteInput')?.value || '').trim().slice(0, 60);
+  const existingEditSource = (state.editingCartIndex > -1 && targetCart[state.editingCartIndex] && targetCart[state.editingCartIndex].addSource)
+    ? targetCart[state.editingCartIndex].addSource
+    : '';
+  const resolvedOptSource = state.isPosConfiguring
+    ? 'pos_counter'
+    : (existingEditSource || String(state.pendingAddSource || 'menu_browse').trim().toLowerCase() || 'menu_browse');
+  state.pendingAddSource = '';
   const newItemObj = {
     id: item.id,
     category: item.category || '招牌主餐',
@@ -7850,7 +7917,8 @@ function confirmOptionsModal() {
     price: finalPrice,
     qty: currentQty,
     selections: selections,
-    itemNote: itemNoteVal
+    itemNote: itemNoteVal,
+    addSource: resolvedOptSource
   };
 
   mergeOrPushCartItem(targetCart, newItemObj, state.editingCartIndex);
@@ -7891,9 +7959,10 @@ function openCartModal() {
   state.cartStep = 1;
   state.cartOpenNoteIdx = -1;
   state.cartShowExtras = false;
-  // A2：每次開啟購物車時，若店家營業中可立即製作，預設「立即製作 (NOW)」而非預訂（若揪團已指定預約取餐日則保留 RESERVE）
+  // A2：每次開啟購物車時，若店家營業中可立即製作，預設「立即製作 (NOW)」而非預訂（若揪團已指定預約取餐日，或顧客剛點選下課準時拿捷徑，則保留 RESERVE）
   const hasGroupReservePlan = Boolean(activeG && activeG._isMergedCheckout && activeG.pickupPlan && activeG.pickupPlan.mode === 'RESERVE' && activeG.pickupPlan.date);
-  if (!hasGroupReservePlan && store && store.canOrderNow !== false && store.canPreOrder !== false) {
+  const hasPinnedBellSlot = Boolean(state.userPinnedBellSlotTs && (Date.now() - state.userPinnedBellSlotTs < 30 * 60 * 1000) && state.checkoutTimeMode === 'RESERVE');
+  if (!hasGroupReservePlan && !hasPinnedBellSlot && store && store.canOrderNow !== false && store.canPreOrder !== false) {
     state.checkoutTimeMode = 'NOW';
   }
   const todayStr = getTodayDateStr();
@@ -8012,6 +8081,10 @@ function updateCartItemNote(index, noteVal) {
 function setCheckoutMode(field, val) {
   state.currentCartRequestId = null;
   state[field] = val;
+  if (field === 'checkoutTimeMode' && val === 'NOW') {
+    state.userPinnedBellSlotTs = 0;
+    syncCampusBellPillHighlights();
+  }
   state.checkoutErrorBannerMsg = '';
   updateCartUI();
 }
@@ -8446,6 +8519,387 @@ function computeCartAiUpsellItems(store, cartItems) {
   return computeCartAiUpsellPlan(store, cartItems).items;
 }
 
+// ==================== Plan A 增收引擎：組合一缺一主動抓單 / 滿額進度條補差額 / 結帳順手帶 ====================
+function matchesComboConditionClient(unitOrMenu, condStr) {
+  const raw = String(condStr || '').trim();
+  if (!raw || !unitOrMenu) return false;
+  const cat = String(unitOrMenu.category || '').trim();
+  const name = String(unitOrMenu.baseName || unitOrMenu.name || '').split(' [')[0].trim();
+  const tokens = raw.split(/[\/|,、]+/).map(s => s.trim()).filter(Boolean);
+  return tokens.some(tok => {
+    if (/^cat:/i.test(tok)) {
+      const cTarget = tok.slice(4).trim();
+      return cTarget && cat.includes(cTarget);
+    }
+    return cat.includes(tok) || name.includes(tok);
+  });
+}
+
+function computeCartComboNudges(store, cartItems) {
+  if (!store || !Array.isArray(store.comboDiscounts) || !Array.isArray(cartItems) || cartItems.length === 0) return [];
+  const activeRules = store.comboDiscounts.filter(r => r && r.active !== false && Number(r.discountAmount) > 0);
+  if (activeRules.length === 0) return [];
+  const menus = Array.isArray(store.menus) ? store.menus : [];
+  const popularIds = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
+  const inCartIds = new Set(cartItems.map(ci => String(ci && ci.id || '')));
+
+  // 先以與 evaluateComboDiscounts 完全相同的順序消耗已成對單位，避免對已被前規則用掉的餐點誤跳組合提醒
+  const units = [];
+  cartItems.forEach(ci => {
+    if (!ci || ci.isGift) return;
+    const qty = Math.max(1, parseInt(ci.qty || 1, 10) || 1);
+    const liveM = menus.find(m => String(m.id) === String(ci.id)) || ci;
+    const unitName = String(ci.baseName || ci.name || (liveM && liveM.name) || '').trim();
+    const unitCat = String(ci.category || (liveM && liveM.category) || '').trim();
+    for (let q = 0; q < qty; q++) {
+      units.push({ name: unitName, category: unitCat, used: false });
+    }
+  });
+
+  activeRules.forEach(rule => {
+    const condA = String(rule.matchA || '').trim();
+    const condB = String(rule.matchB || '').trim();
+    if (!condA || !condB) return;
+    while (true) {
+      const idxA = units.findIndex(u => !u.used && matchesComboConditionClient(u, condA));
+      if (idxA < 0) break;
+      const idxB = units.findIndex((u, idx) => idx !== idxA && !u.used && matchesComboConditionClient(u, condB));
+      if (idxB < 0) break;
+      units[idxA].used = true;
+      units[idxB].used = true;
+    }
+  });
+
+  const nudges = [];
+  activeRules.forEach(rule => {
+    const condA = String(rule.matchA || '').trim();
+    const condB = String(rule.matchB || '').trim();
+    const disc = Math.max(0, Number(rule.discountAmount) || 0);
+    if (!condA || !condB || disc <= 0) return;
+
+    const availA = units.filter(u => !u.used && matchesComboConditionClient(u, condA)).length;
+    const availB = units.filter(u => !u.used && matchesComboConditionClient(u, condB)).length;
+
+    let missingCond = '';
+    if (availA > 0 && availB === 0) missingCond = condB;
+    else if (availB > 0 && availA === 0) missingCond = condA;
+    else return;
+
+    const partners = menus
+      .filter(m => m && !m.soldOut && matchesComboConditionClient(m, missingCond))
+      .sort((a, b) => {
+        const aIn = inCartIds.has(String(a.id)) ? 1 : 0;
+        const bIn = inCartIds.has(String(b.id)) ? 1 : 0;
+        if (aIn !== bIn) return aIn - bIn;
+        const pa = popularIds.indexOf(String(a.id));
+        const pb = popularIds.indexOf(String(b.id));
+        if (pa !== pb) return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
+        return (Number(a.price) || 0) - (Number(b.price) || 0);
+      })
+      .slice(0, 3);
+
+    if (partners.length > 0) {
+      nudges.push({
+        ruleName: rule.name || `${condA} + ${condB}`,
+        discountAmount: disc,
+        partners
+      });
+    }
+  });
+  return nudges.slice(0, 2);
+}
+
+function computePromoThresholdNudgeItems(store, cartItems, gapAmount) {
+  if (!store || !Array.isArray(store.menus)) return [];
+  const gap = Math.max(1, Number(gapAmount) || 1);
+  const inCartIds = new Set((cartItems || []).map(i => String(i && i.id || '')));
+  const popularIds = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
+
+  const avail = store.menus.filter(m => m && !m.soldOut && Number(m.price) > 0);
+  const preferred = avail.filter(m => !inCartIds.has(String(m.id)));
+  const pool = preferred.length >= 2 ? preferred : avail;
+
+  return pool
+    .map(m => {
+      const p = Number(m.price) || 0;
+      const meetsGap = p >= gap;
+      const overshoot = meetsGap ? (p - gap) : (gap - p) + 40;
+      const popBonus = popularIds.includes(String(m.id)) ? -10 : 0;
+      return { m, score: overshoot + popBonus };
+    })
+    .sort((a, b) => a.score - b.score || (Number(a.m.price) || 0) - (Number(b.m.price) || 0))
+    .slice(0, 3)
+    .map(x => x.m);
+}
+
+function computeCheckoutImpulseItems(store, cartItems) {
+  if (!store || !Array.isArray(store.menus)) return [];
+  const inCartIds = new Set((cartItems || []).map(i => String(i && i.id || '')));
+  const popularIds = Array.isArray(store.popularMenuIds) ? store.popularMenuIds.map(String) : [];
+  const pinnedIds = Array.isArray(store.checkoutImpulseMenuIds) ? store.checkoutImpulseMenuIds.map(String) : [];
+  const avail = store.menus.filter(m => m && !m.soldOut && !inCartIds.has(String(m.id)) && Number(m.price) > 0);
+  if (avail.length === 0) return [];
+
+  const picked = [];
+  const seen = new Set();
+  const pushMenu = (m) => {
+    if (!m || seen.has(String(m.id)) || picked.length >= 4) return;
+    seen.add(String(m.id));
+    picked.push(m);
+  };
+
+  // 1. 優先顯示老闆指定的高毛利結帳順手加購品
+  pinnedIds.forEach(pid => {
+    const found = avail.find(m => String(m.id) === pid);
+    if (found) pushMenu(found);
+  });
+
+  // 2. 若老闆未指定或不足 4 項，自動挑選 $55 以下人氣飲品／湯品／點心／炸物
+  if (picked.length < 4 && pinnedIds.length === 0) {
+    const IMPULSE_CAT_RE = /(飲料|飲品|茶|湯|小菜|炸|酥|點心|副餐|甜|Drink|Tea|Soup|Side|Snack|Fried)/i;
+    const autoPool = avail
+      .filter(m => Number(m.price) <= 55 || IMPULSE_CAT_RE.test(`${m.category || ''} ${m.name || ''}`))
+      .sort((a, b) => {
+        const aSmall = Number(a.price) <= 55 ? 0 : 1;
+        const bSmall = Number(b.price) <= 55 ? 0 : 1;
+        if (aSmall !== bSmall) return aSmall - bSmall;
+        const aImp = IMPULSE_CAT_RE.test(`${a.category || ''} ${a.name || ''}`) ? 0 : 1;
+        const bImp = IMPULSE_CAT_RE.test(`${b.category || ''} ${b.name || ''}`) ? 0 : 1;
+        if (aImp !== bImp) return aImp - bImp;
+        const pa = popularIds.indexOf(String(a.id));
+        const pb = popularIds.indexOf(String(b.id));
+        if (pa !== pb) return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
+        return (Number(a.price) || 0) - (Number(b.price) || 0);
+      });
+    autoPool.forEach(pushMenu);
+  }
+  return picked;
+}
+
+function quickAddGrowthItem(menuId, addSource = 'cart_upsell', stayOnStep2 = false) {
+  const prevStep = state.cartStep;
+  handleMenuItemClick(menuId, false, addSource);
+  if (stayOnStep2 && prevStep === 2) {
+    state.cartStep = 2;
+    updateCartUI();
+  }
+}
+
+// ==================== Plan B 體驗引擎：免登入 1 秒重購 / 下課準時取餐捷徑 / 完餐快評 ====================
+const SCU_CAMPUS_BELL_TIMES = ['10:00', '11:00', '12:00', '12:10', '13:10', '15:10', '16:10', '17:10', '18:10'];
+const ORDER_FEEDBACK_STORAGE_KEY = 'mealflow_order_feedback_v1';
+
+function getCampusBellQuickSlots(store) {
+  if (!store || store.isOpen === false || store.canPreOrder === false) return [];
+  const todayStr = getTodayDateStr();
+  const validToday = getValidPickupTimeSlots(todayStr, store.id);
+  if (!Array.isArray(validToday) || validToday.length === 0) return [];
+  const matched = [];
+  SCU_CAMPUS_BELL_TIMES.forEach(bell => {
+    if (matched.length >= 3) return;
+    if (validToday.includes(bell)) {
+      matched.push(bell);
+    } else {
+      const nearest = validToday.find(sl => sl >= bell && !matched.includes(sl));
+      if (nearest) {
+        const [bh, bm] = bell.split(':').map(Number);
+        const [nh, nm] = nearest.split(':').map(Number);
+        if ((nh * 60 + nm) - (bh * 60 + bm) <= 10) matched.push(nearest);
+      }
+    }
+  });
+  return Array.from(new Set(matched)).slice(0, 3);
+}
+
+function syncCampusBellPillHighlights() {
+  if (typeof document === 'undefined') return;
+  const isResToday = state.checkoutTimeMode === 'RESERVE' && normalizeDateStr(state.checkoutReserveDate) === getTodayDateStr();
+  document.querySelectorAll('.campus-bell-pill').forEach(btn => {
+    const sl = String(btn.dataset.bellSlot || btn.textContent || '').replace(/^✓\s*/, '').trim();
+    const active = Boolean(isResToday && sl && state.checkoutReserveTime === sl);
+    btn.classList.toggle('active', active);
+    if (sl) btn.textContent = active ? `✓ ${sl}` : sl;
+  });
+}
+
+function applyCampusBellQuickSlot(timeSlot, openCartAfter = false) {
+  const slot = String(timeSlot || '').trim();
+  if (!slot) return;
+  state.checkoutTimeMode = 'RESERVE';
+  state.checkoutReserveDate = getTodayDateStr();
+  state.checkoutReserveTime = slot;
+  state.userPinnedBellSlotTs = Date.now();
+  state.currentCartRequestId = null;
+  saveStudentCartDraft();
+  updateCartUI();
+  syncCampusBellPillHighlights();
+  if (openCartAfter && state.cartItems.length > 0) {
+    state.cartStep = 2;
+    openCartModal();
+    setCartStep(2);
+  }
+  showToast(t(`已設定今日 ${slot} 下課準時取餐！`, `Pickup set for today ${slot}!`));
+}
+
+function renderCampusBellBannerShortcutHtml(store) {
+  const slots = getCampusBellQuickSlots(store);
+  if (slots.length === 0) return '';
+  const isResToday = state.checkoutTimeMode === 'RESERVE' && normalizeDateStr(state.checkoutReserveDate) === getTodayDateStr();
+  return `
+    <div class="campus-bell-bar">
+      <span class="campus-bell-label">⏰ ${t('下課準時拿', 'Class-Break Pickup')}</span>
+      <div class="campus-bell-pills">
+        ${slots.map(sl => `
+          <button type="button" class="campus-bell-pill ${isResToday && state.checkoutReserveTime === sl ? 'active' : ''}" data-bell-slot="${escapeHtml(sl)}" onclick="applyCampusBellQuickSlot(${escapeJsAttr(sl)}, false)">
+            ${isResToday && state.checkoutReserveTime === sl ? '✓ ' : ''}${escapeHtml(sl)}
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function getLocalRecentOrdersForStore(store) {
+  if (!store) return [];
+  const myIds = new Set(Array.isArray(state.myOrderIds) ? state.myOrderIds : []);
+  const myDevId = String(state.clientDeviceId || '').trim();
+  if (myIds.size === 0 && !myDevId) return [];
+  const liveMenus = Array.isArray(store.menus) ? store.menus : [];
+  const seenSig = new Set();
+  const list = [];
+  const candidates = (Array.isArray(state.orders) ? state.orders : [])
+    .filter(o => {
+      if (!o || String(o.storeId) !== String(store.id)) return false;
+      const st = String(o.status || '');
+      if (st.includes('已取消') || st === '已退單') return false;
+      // 排除多人揪團大合單，避免單人重購一次把全團餐點塞進自己購物車
+      if (o.orderChannel === 'online_group' || Boolean(o.groupRoomCode) || String(o.customerNote || '').includes('揪團(')) return false;
+      const isMine = myIds.has(o.orderId) || (myDevId && o.clientDeviceId && String(o.clientDeviceId) === myDevId);
+      return isMine;
+    })
+    .sort((a, b) => Number(b.createdAtTs || 0) - Number(a.createdAtTs || 0));
+
+  for (const o of candidates) {
+    if (list.length >= 2) break;
+    const paidItems = (Array.isArray(o.structuredItems) ? o.structuredItems : [])
+      .filter(it => it && !it.isGift && Number(it.price) > 0);
+    if (paidItems.length === 0 || paidItems.length > 6) continue;
+    const availItems = paidItems.filter(it => {
+      const m = liveMenus.find(lm => String(lm.id) === String(it.id) || String(lm.name) === String(it.baseName || it.name));
+      return m && !m.soldOut;
+    });
+    if (availItems.length === 0) continue;
+    const sig = availItems.map(it => `${it.baseName || it.name}:${JSON.stringify(it.selections || {})}`).join('|');
+    if (seenSig.has(sig)) continue;
+    seenSig.add(sig);
+    const label = availItems.slice(0, 2).map(it => `${it.baseName || it.name}${(it.qty || 1) > 1 ? `×${it.qty}` : ''}`).join(' + ')
+      + (availItems.length > 2 ? ` 等${availItems.length}項` : '');
+    list.push({ orderId: o.orderId, label, total: Number(o.finalTotal) || 0, itemCount: availItems.length });
+  }
+  return list;
+}
+
+function renderLocalQuickReorderBarHtml(store) {
+  if (!store || store.isOpen === false || store.canPreOrder === false) return '';
+  const recents = getLocalRecentOrdersForStore(store);
+  if (recents.length === 0) return '';
+  return `
+    <div class="local-quick-reorder-bar">
+      <span class="local-reorder-lbl">⚡ ${t('再點一次', 'Order Again')}</span>
+      <div class="local-reorder-chips">
+        ${recents.map(r => `
+          <button type="button" class="local-reorder-chip" onclick="quickReorderPastOrderInStore(${escapeJsAttr(r.orderId)})">
+            <span class="local-reorder-name">${escapeHtml(r.label)}</span>
+            <strong>$${r.total}</strong>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function quickReorderPastOrderInStore(orderId) {
+  if (typeof canStudentModifyCartInGroup === 'function') {
+    const gGuard = canStudentModifyCartInGroup();
+    if (!gGuard.allowed) {
+      showToast(gGuard.message);
+      return;
+    }
+  }
+  const o = state.orders.find(ord => ord.orderId === orderId);
+  const store = o ? state.stores.find(s => s.id === o.storeId) : null;
+  if (!o || !store) return;
+  const liveMenus = Array.isArray(store.menus) ? store.menus : [];
+  let addedCount = 0;
+  (Array.isArray(o.structuredItems) ? o.structuredItems : [])
+    .filter(it => it && !it.isGift && Number(it.price) > 0)
+    .forEach(it => {
+      const liveM = liveMenus.find(m => String(m.id) === String(it.id))
+        || liveMenus.find(m => String(m.name) === String(it.baseName || it.name));
+      if (!liveM || liveM.soldOut) return;
+      let liveExtra = 0;
+      const sels = it.selections || {};
+      if (liveM.options && typeof liveM.options === 'object') {
+        Object.entries(sels).forEach(([k, v]) => {
+          const grp = liveM.options[k];
+          if (!grp) return;
+          const choices = (Array.isArray(grp.choices) ? grp.choices : (Array.isArray(grp) ? grp : [])).map(normalizeChoiceSpec);
+          const parts = Array.isArray(v) ? v : String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+          parts.forEach(p => {
+            const qm = p.match(/^(.+?)\s*[×x]\s*(\d+)$/i);
+            const lbl = qm ? qm[1].trim() : p;
+            const q = qm ? Math.max(1, parseInt(qm[2], 10) || 1) : 1;
+            const matched = choices.find(c => c.label === lbl);
+            if (matched) liveExtra += matched.extra * q;
+          });
+        });
+      }
+      mergeOrPushCartItem(state.cartItems, {
+        id: liveM.id,
+        category: liveM.category || it.category || '招牌主餐',
+        name: liveM.name,
+        baseName: liveM.name,
+        basePrice: Number(liveM.price),
+        price: Math.max(0, Number(liveM.price) + liveExtra),
+        qty: Math.max(1, Number(it.qty) || 1),
+        selections: { ...sels },
+        itemNote: String(it.itemNote || '').trim(),
+        addSource: 'quick_reorder'
+      }, -1);
+      addedCount++;
+    });
+
+  if (addedCount === 0) {
+    showToast(t('上次點的品項目前已售罄，請改挑其他餐點', 'Previous items are sold out'));
+    return;
+  }
+  state.currentCartRequestId = null;
+  updateCartUI();
+  showToast(t(`⚡ 已 1 秒加回上次的 ${addedCount} 項餐點（含原規格）！`, `Re-added ${addedCount} item(s) with options!`));
+}
+
+function getSavedOrderFeedback(orderId) {
+  try {
+    const map = JSON.parse(localStorage.getItem(ORDER_FEEDBACK_STORAGE_KEY) || '{}');
+    return map[orderId] || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function submitQuickOrderFeedback(orderId, mood) {
+  if (!orderId || !mood) return;
+  try {
+    const map = JSON.parse(localStorage.getItem(ORDER_FEEDBACK_STORAGE_KEY) || '{}');
+    map[orderId] = mood;
+    localStorage.setItem(ORDER_FEEDBACK_STORAGE_KEY, JSON.stringify(map));
+  } catch (e) {}
+  showToast(mood === 'GREAT'
+    ? t('感謝你的五星好評！老闆收到超開心 🎉', 'Thanks for the love!')
+    : (mood === 'OK' ? t('感謝回饋，我們會越做越好 👍', 'Thanks for your feedback!') : t('已收到你的寶貴建議，下次會改進！', 'Feedback noted!')));
+  if (state.routeMode === 'ticket') renderSingleTicketView();
+}
+
 function updateCartUI() {
   const todayStr = getTodayDateStr();
   if (!state.checkoutReserveDate || normalizeDateStr(state.checkoutReserveDate) < todayStr) {
@@ -8693,7 +9147,27 @@ function updateCartUI() {
         if (evalPromo.isGiftSoldOut) {
           promoNoticeHtml = `<div class="cart-promo-strip muted">${t(`今日贈品「${safeGiftName}」已贈畢`, `Freebie "${safeGiftName}" sold out`)}</div>`;
         } else if (subtotal < minSpend) {
-          promoNoticeHtml = `<div class="cart-promo-strip hint">${t(`再差 NT$${minSpend - subtotal} 即贈「${safeGiftName}」`, `Add NT$${minSpend - subtotal} for free "${safeGiftName}"`)}</div>`;
+          const gapGift = Math.max(1, minSpend - subtotal);
+          const pctGift = Math.min(99, Math.max(6, Math.round((subtotal / Math.max(1, minSpend)) * 100)));
+          const fillItems = computePromoThresholdNudgeItems(store, state.cartItems, gapGift);
+          promoNoticeHtml = `
+            <div class="cart-threshold-nudge-card">
+              <div class="cart-threshold-head">
+                <span>🎁 ${t(`還差 NT$${gapGift} 免費領「${safeGiftName}」`, `Add NT$${gapGift} for free "${safeGiftName}"`)}</span>
+                <span class="cart-threshold-pct">${pctGift}%</span>
+              </div>
+              <div class="cart-threshold-track"><div class="cart-threshold-fill" style="width:${pctGift}%;"></div></div>
+              ${fillItems.length > 0 ? `
+                <div class="cart-threshold-chips">
+                  ${fillItems.map(fm => `
+                    <button type="button" class="cart-threshold-chip" onclick="quickAddGrowthItem(${escapeJsAttr(fm.id)}, 'threshold_nudge', false)">
+                      ＋ <span data-dish-name="1">${escapeHtml(trDishName(fm))}</span> <strong>$${fm.price}</strong>
+                    </button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
         } else {
           promoNoticeHtml = `
             <label class="cart-promo-gift-row">
@@ -8707,10 +9181,31 @@ function updateCartUI() {
         }
       } else if (store.promoMode === 'discount' || store.promoMode === 'second_discount') {
         if (evalPromo.promoDiscount <= 0) {
-          const hintMsg = store.promoMode === 'second_discount' && totalCount < 2
-            ? t(`再點 1 份即享「${cleanPromoText}」`, `Add 1 more item for ${cleanPromoText}`)
-            : t(`再差 NT$${Math.max(0, minSpend - subtotal)} 享「${cleanPromoText}」`, `Add NT$${Math.max(0, minSpend - subtotal)} for ${cleanPromoText}`);
-          promoNoticeHtml = `<div class="cart-promo-strip hint">${escapeHtml(hintMsg)}</div>`;
+          const isSecondNeed = store.promoMode === 'second_discount' && totalCount < 2;
+          const gapDisc = isSecondNeed ? 30 : Math.max(1, minSpend - subtotal);
+          const pctDisc = isSecondNeed ? 50 : Math.min(99, Math.max(6, Math.round((subtotal / Math.max(1, minSpend)) * 100)));
+          const hintMsg = isSecondNeed
+            ? t(`再多點 1 份即享「${cleanPromoText}」`, `Add 1 more item for ${cleanPromoText}`)
+            : t(`還差 NT$${gapDisc} 立即解鎖「${cleanPromoText}」`, `Add NT$${gapDisc} to unlock ${cleanPromoText}`);
+          const fillItems = computePromoThresholdNudgeItems(store, state.cartItems, gapDisc);
+          promoNoticeHtml = `
+            <div class="cart-threshold-nudge-card">
+              <div class="cart-threshold-head">
+                <span>🎯 ${escapeHtml(hintMsg)}</span>
+                <span class="cart-threshold-pct">${pctDisc}%</span>
+              </div>
+              <div class="cart-threshold-track"><div class="cart-threshold-fill" style="width:${pctDisc}%;"></div></div>
+              ${fillItems.length > 0 ? `
+                <div class="cart-threshold-chips">
+                  ${fillItems.map(fm => `
+                    <button type="button" class="cart-threshold-chip" onclick="quickAddGrowthItem(${escapeJsAttr(fm.id)}, 'threshold_nudge', false)">
+                      ＋ <span data-dish-name="1">${escapeHtml(trDishName(fm))}</span> <strong>$${fm.price}</strong>
+                    </button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
         } else {
           promoNoticeHtml = `
             <div class="cart-promo-strip ok">
@@ -8731,6 +9226,31 @@ function updateCartUI() {
       `).join('');
     }
 
+    const comboNudges = !isStorePausedCart ? computeCartComboNudges(store, state.cartItems) : [];
+    const comboNudgeHtml = comboNudges.length > 0 ? comboNudges.map(cn => `
+      <div class="cart-combo-nudge-card">
+        <div class="cart-combo-nudge-head">
+          <span>🔥 ${t(`組合加購現折 NT$${cn.discountAmount}`, `Save NT$${cn.discountAmount} with Combo`)}</span>
+          <span class="cart-combo-nudge-tag">${escapeHtml(trTerm(cn.ruleName))}</span>
+        </div>
+        <div class="cart-combo-nudge-row">
+          ${cn.partners.map(p => {
+            const netAdd = Math.max(0, (Number(p.price) || 0) - cn.discountAmount);
+            return `
+              <button type="button" class="cart-combo-nudge-btn" onclick="quickAddGrowthItem(${escapeJsAttr(p.id)}, 'combo_nudge', false)">
+                <div class="cart-combo-nudge-name" data-dish-name="1">${escapeHtml(trDishName(p))}</div>
+                <div class="cart-combo-nudge-price">
+                  <span class="old">$${p.price}</span>
+                  <strong class="net">+$${netAdd}</strong>
+                  <span class="act">＋${t('搭套餐', 'Pair')}</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `).join('') : '';
+
     const ic = typeof mfIcon === 'function' ? mfIcon : () => '';
     const upsellPlan = !isStorePausedCart ? computeCartAiUpsellPlan(store, state.cartItems) : { mode: 'NONE', title: '', items: [] };
     const upsellItems = upsellPlan.items || [];
@@ -8746,7 +9266,7 @@ function updateCartUI() {
               <div data-dish-name="1" class="cart-upsell-name">${escapeHtml(trDishName(u))}</div>
               <div class="cart-upsell-foot">
                 <span class="cart-upsell-price">NT$ ${u.price}</span>
-                <button type="button" class="cart-upsell-add" onclick="handleMenuItemClick(${escapeJsAttr(u.id)}, false)">＋ ${t('加入', 'Add', '追加', '추가')}</button>
+                <button type="button" class="cart-upsell-add" onclick="quickAddGrowthItem(${escapeJsAttr(u.id)}, 'cart_upsell', false)">＋ ${t('加入', 'Add', '追加', '추가')}</button>
               </div>
             </div>
           `).join('')}
@@ -8788,7 +9308,7 @@ function updateCartUI() {
       </div>
     `;
 
-    listDiv.innerHTML = errorBannerHtml + pausedBannerHtml + itemsCardsHtml + promoNoticeHtml + cartUpsellHtml + packagingCardHtml;
+    listDiv.innerHTML = errorBannerHtml + pausedBannerHtml + itemsCardsHtml + promoNoticeHtml + comboNudgeHtml + cartUpsellHtml + packagingCardHtml;
 
     if (footerEl) {
       footerEl.innerHTML = `
@@ -8818,6 +9338,8 @@ function updateCartUI() {
       : '';
 
     const ic2 = typeof mfIcon === 'function' ? mfIcon : () => '';
+    const bellSlotsStep2 = getCampusBellQuickSlots(store);
+    const isTodayResStep2 = isReserve && normalizeDateStr(state.checkoutReserveDate) === getTodayDateStr();
     const timeCardHtml = `
       <div class="cart-section-card">
         <div class="cart-section-title">${t('取餐時間', 'Pickup Time', '受取時間', '픽업 시간')}</div>
@@ -8833,6 +9355,19 @@ function updateCartUI() {
             ${ic2('calendar')} ${t('預訂取餐', 'Pre-order', '予約受取', '예약 픽업')}
           </button>
         </div>
+
+        ${bellSlotsStep2.length > 0 ? `
+          <div class="campus-bell-bar" style="margin-top:8px;">
+            <span class="campus-bell-label">⏰ ${t('下課準時拿', 'Class-Break')}</span>
+            <div class="campus-bell-pills">
+              ${bellSlotsStep2.map(sl => `
+                <button type="button" class="campus-bell-pill ${isTodayResStep2 && state.checkoutReserveTime === sl ? 'active' : ''}" onclick="applyCampusBellQuickSlot(${escapeJsAttr(sl)}, false)">
+                  ${isTodayResStep2 && state.checkoutReserveTime === sl ? '✓ ' : ''}${escapeHtml(sl)}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         ${isReserve ? `
           <div class="cart-reserve-box">
@@ -8977,7 +9512,28 @@ function updateCartUI() {
       </div>
     `;
 
-    listDiv.innerHTML = errorBannerHtml + pausedBannerHtml + timeCardHtml + phoneCardHtml + paymentCardHtml + extrasHtml + breakdownHtml;
+    const impulseItems = !isStorePausedCart ? computeCheckoutImpulseItems(store, state.cartItems) : [];
+    const checkoutImpulseHtml = impulseItems.length > 0 ? `
+      <div class="checkout-impulse-rack">
+        <div class="checkout-impulse-head">
+          <span>🏪 ${t('結帳順手帶 · 人氣小點／飲品', 'Quick Checkout Add-ons')}</span>
+          <span class="checkout-impulse-sub">${t('點一下直接加購', '1-tap add')}</span>
+        </div>
+        <div class="checkout-impulse-row">
+          ${impulseItems.map(im => `
+            <button type="button" class="checkout-impulse-card" onclick="quickAddGrowthItem(${escapeJsAttr(im.id)}, 'checkout_impulse', true)">
+              <span class="checkout-impulse-name" data-dish-name="1">${escapeHtml(trDishName(im))}</span>
+              <span class="checkout-impulse-foot">
+                <strong>NT$ ${im.price}</strong>
+                <span class="checkout-impulse-add">＋${t('帶走', 'Add')}</span>
+              </span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    listDiv.innerHTML = errorBannerHtml + pausedBannerHtml + timeCardHtml + phoneCardHtml + paymentCardHtml + extrasHtml + checkoutImpulseHtml + breakdownHtml;
 
     if (footerEl) {
       const submitBtnLabel = state.isStudentSubmittingOrder
@@ -9194,8 +9750,14 @@ async function submitStudentCartOrder() {
       qty: i.qty || 1,
       selections: i.selections || {},
       itemNote: i.itemNote || '',
+      addSource: i.addSource || (isMergedGroupOrderSubmit ? 'group_order' : 'menu_browse'),
       snapshotAtTs: Date.now()
     }));
+
+    const activeGroupSnap = (isMergedGroupOrderSubmit && state.groupOrder) ? state.groupOrder : null;
+    const activeGroupStats = activeGroupSnap && typeof getGroupOrderSummaryStats === 'function'
+      ? getGroupOrderSummaryStats(activeGroupSnap)
+      : null;
 
     const orderDraft = {
       orderId: generateOrderToken(),
@@ -9204,6 +9766,9 @@ async function submitStudentCartOrder() {
       storeName: store.name,
       campus: store.campus,
       studentId: isReserve ? '線上預訂' : '掃碼點餐',
+      orderChannel: isMergedGroupOrderSubmit ? 'online_group' : 'online_single',
+      groupRoomCode: activeGroupSnap ? activeGroupSnap.roomCode : '',
+      groupMemberCount: activeGroupStats ? activeGroupStats.orderedMemberCount : 0,
       dineType: effectiveDineType,
       needCutlery: Boolean(state.checkoutNeedCutlery),
       cutleryFee: cutleryFee,
@@ -9267,6 +9832,7 @@ async function submitStudentCartOrder() {
     state.checkoutNote = '';
     state.checkoutCouponCode = '';
     state.checkoutNeedCutlery = false;
+    state.userPinnedBellSlotTs = 0;
     state.cartStep = 1;
     state.cartOpenNoteIdx = -1;
     state.cartShowExtras = false;
@@ -9603,7 +10169,7 @@ function renderAiChatRoom(isLoading = false) {
         <div style="margin-top:8px; padding-top:6px; border-top:1px dashed var(--border); font-size:0.75rem; color:var(--text-secondary);">
           <strong style="color:#4338CA;">${t('其他快取選擇：', 'Other Fast Picks:', 'その他のおすすめ：', '다른 빠른 추천:')}</strong>
           ${aiResult.alternatives.map(alt => `
-            <button type="button" onclick="enterStoreOrdering(${escapeJsAttr(alt.storeId)}, ${escapeJsAttr(alt.menuId)})" style="border:1px solid #C7D2FE; background:#EEF2FF; color:#312E81; border-radius:6px; padding:3px 8px; margin-left:4px; margin-top:4px; font-size:0.72rem; font-weight:700;">
+            <button type="button" onclick="enterStoreOrdering(${escapeJsAttr(alt.storeId)}, ${escapeJsAttr(alt.menuId)}, 'ai_concierge')" style="border:1px solid #C7D2FE; background:#EEF2FF; color:#312E81; border-radius:6px; padding:3px 8px; margin-left:4px; margin-top:4px; font-size:0.72rem; font-weight:700;">
               ${escapeHtml(trTerm(alt.storeName))}・<span data-dish-name="1">${escapeHtml(alt.menuName)}</span> ($${alt.price} / ~${alt.waitMin}${t('分', 'm', '分', '분')}) ➔
             </button>
           `).join('')}
@@ -9629,7 +10195,7 @@ function renderAiChatRoom(isLoading = false) {
               <strong style="font-size:0.9rem; color:var(--text-primary);">${escapeHtml(trTerm(targetStore.name))} — <span data-dish-name="1">${escapeHtml(trDishName(targetMenu))}</span></strong>
               <span style="color:var(--red); font-weight:900; margin-left:6px; font-size:0.95rem;">NT$ ${targetMenu.price}</span>
             </div>
-            <button type="button" class="btn-tip-action" style="padding:7px 14px; font-size:0.8rem;" onclick="enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)})">
+            <button type="button" class="btn-tip-action" style="padding:7px 14px; font-size:0.8rem;" onclick="enterStoreOrdering(${escapeJsAttr(targetStore.id)}, ${escapeJsAttr(targetMenu.id)}, 'ai_concierge')">
  ${t('點選此餐點 ➔', 'Order This ➔', 'これを注文 ➔', '이 메뉴 주문 ➔')}
             </button>
           </div>
@@ -9772,7 +10338,8 @@ function reorderFromTicket(orderId) {
         price: livePrice,
         qty: Math.max(1, Number(it.qty) || 1),
         selections: { ...sels },
-        itemNote: String(it.itemNote || '').trim()
+        itemNote: String(it.itemNote || '').trim(),
+        addSource: 'quick_reorder'
       });
     });
 
@@ -10191,6 +10758,30 @@ function renderSingleTicketView() {
 
       ${typeof renderTicketGroupSplitCardHtml === 'function' ? renderTicketGroupSplitCardHtml(o) : ''}
 
+      ${!isCompleted && !isCancelled && !(state.lineProfile && state.lineProfile.lineUserId) ? `
+        <div class="ticket-line-nudge-card">
+          <div style="text-align:left; flex:1; min-width:0;">
+            <div style="font-size:0.84rem; font-weight:950; color:#065F46;">🔔 ${t('等餐不想一直盯螢幕？', 'Skip watching the screen!')}</div>
+            <div style="font-size:0.74rem; color:#047857; font-weight:750; margin-top:2px;">${t('綁定 LINE，餐點做好自動傳訊息通知取餐，還享下次常點快選', 'Bind LINE for automatic pickup alerts & faster reorders')}</div>
+          </div>
+          <button type="button" class="btn-line" style="padding:7px 13px; font-size:0.78rem; white-space:nowrap;" onclick="openLineBindModal()">${t('1 秒綁定', 'Bind LINE')}</button>
+        </div>
+      ` : ''}
+
+      ${isCompleted ? (function () {
+        const fb = getSavedOrderFeedback(o.orderId);
+        return `
+          <div class="ticket-feedback-card">
+            <div style="font-size:0.82rem; font-weight:900; color:#0F172A; margin-bottom:7px;">${fb ? t('感謝你的餐點回饋！', 'Thanks for rating this meal!') : t('這餐吃得還滿意嗎？（1 秒快速回饋）', 'How was your meal? (1-tap feedback)')}</div>
+            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="ticket-fb-btn ${fb === 'GREAT' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'GREAT')">😋 ${t('超好吃', 'Loved it')}</button>
+              <button type="button" class="ticket-fb-btn ${fb === 'OK' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'OK')">👍 ${t('還不錯', 'Good')}</button>
+              <button type="button" class="ticket-fb-btn ${fb === 'IMPROVE' ? 'active' : ''}" onclick="submitQuickOrderFeedback(${escapeJsAttr(o.orderId)}, 'IMPROVE')">💬 ${t('可改進', 'Could improve')}</button>
+            </div>
+          </div>
+        `;
+      })() : ''}
+
       <div style="display:flex; align-items:center; justify-content:center; gap:18px; background:#FFFFFF; border:1.5px solid #CBD5E1; border-radius:14px; padding:16px; margin-bottom:16px; flex-wrap:wrap;">
         <div class="svg-qr-box" title="ISO/IEC 18004 QR Code">${inlineQrSvg}</div>
         <div style="text-align:left; max-width:270px;">
@@ -10530,6 +11121,69 @@ const GROUP_ORDER_ACTIVE_KEY = 'mealflow_active_group_order_v1';
 const GROUP_ORDER_NICKNAME_KEY = 'mealflow_group_nickname_v1';
 const GROUP_ORDER_ROOM_PREFIX = 'mealflow_group_room_v1_';
 const GROUP_ORDER_SPLIT_SNAPSHOT_PREFIX = 'mealflow_group_split_snap_v1_';
+const GROUP_ORDER_LAST_HOST_TPL_KEY = 'mealflow_group_last_host_tpl_v1';
+
+function getLastGroupHostTemplate() {
+  try {
+    const raw = localStorage.getItem(GROUP_ORDER_LAST_HOST_TPL_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return (obj && typeof obj === 'object' && (obj.title || obj.hostMessage || obj.budgetPerPerson > 0)) ? obj : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveLastGroupHostTemplate(tpl) {
+  try {
+    localStorage.setItem(GROUP_ORDER_LAST_HOST_TPL_KEY, JSON.stringify({
+      title: String(tpl.title || '').trim().slice(0, 30),
+      hostMessage: String(tpl.hostMessage || '').trim().slice(0, 200),
+      deadlineMode: String(tpl.deadlineMode || '30'),
+      budgetPerPerson: Math.max(0, Number(tpl.budgetPerPerson) || 0)
+    }));
+  } catch (e) {}
+}
+
+function applyLastGroupHostTemplate() {
+  const tpl = getLastGroupHostTemplate();
+  if (!tpl) return;
+  if (tpl.deadlineMode) __mfGroupDeadlineMode = tpl.deadlineMode;
+  if (tpl.title || tpl.budgetPerPerson > 0) __mfGroupMoreOpen = true;
+  renderGroupOrderModal();
+  if (document.getElementById('groupHostMsgInput')) document.getElementById('groupHostMsgInput').value = tpl.hostMessage || '';
+  if (document.getElementById('groupTitleInput')) document.getElementById('groupTitleInput').value = tpl.title || '';
+  if (document.getElementById('groupBudgetInput') && tpl.budgetPerPerson > 0) document.getElementById('groupBudgetInput').value = String(tpl.budgetPerPerson);
+  showToast(t('已套用上次開團設定（團名、留言與預算）！', 'Applied last group template!'));
+}
+
+function renderGroupPromoProgressHtml(store, split) {
+  if (!store || !split) return '';
+  if (store.promoMode !== 'discount' && store.promoMode !== 'gift' && store.promoMode !== 'freebie') return '';
+  const minSpend = store.promoMinSubtotal !== undefined ? Math.max(0, Number(store.promoMinSubtotal) || 0) : AI_DISCOUNT_MIN_SUBTOTAL;
+  if (minSpend <= 0) return '';
+  const curAmt = Math.max(0, Number(split.totalAmount) || 0);
+  const promoTitle = typeof stripEmoji === 'function' ? stripEmoji(store.promoText || '') : (store.promoText || '');
+  const cleanLabel = promoTitle || (store.promoMode === 'discount' ? `折 NT$${store.promoDiscount || 0}` : '免費贈品');
+  if (curAmt >= minSpend) {
+    return `
+      <div style="background:#ECFDF5; border:1px solid #A7F3D0; border-radius:12px; padding:8px 11px; font-size:0.78rem; font-weight:900; color:#065F46;">
+        🎉 ${t(`全團已達「${escapeHtml(cleanLabel)}」優惠門檻（目前 NT$${curAmt}）！`, `Group unlocked "${escapeHtml(cleanLabel)}"!`)}
+      </div>
+    `;
+  }
+  const gap = Math.max(1, minSpend - curAmt);
+  const pct = Math.min(99, Math.max(5, Math.round((curAmt / minSpend) * 100)));
+  return `
+    <div class="cart-threshold-nudge-card" style="margin-bottom:0;">
+      <div class="cart-threshold-head">
+        <span>🎯 ${t(`全團再湊 NT$${gap} 解鎖「${escapeHtml(cleanLabel)}」`, `Group needs NT$${gap} more for "${escapeHtml(cleanLabel)}"`)}</span>
+        <span class="cart-threshold-pct">NT$${curAmt} / ${minSpend}</span>
+      </div>
+      <div class="cart-threshold-track" style="margin-bottom:0;"><div class="cart-threshold-fill" style="width:${pct}%;"></div></div>
+    </div>
+  `;
+}
 
 let __mfGroupBroadcastChannel = null;
 let __mfGroupStorageListenerBound = false;
@@ -10762,7 +11416,8 @@ function normalizeCartItemsForGroup(items) {
       unitPrice: cleanPrice,
       qty: Math.max(1, Number(it.qty) || 1),
       selections: (it.selections && typeof it.selections === 'object') ? { ...it.selections } : {},
-      itemNote: String(it.itemNote || '').trim()
+      itemNote: String(it.itemNote || '').trim(),
+      addSource: String(it.addSource || '').trim().toLowerCase() || 'group_order'
     };
   });
 }
@@ -10993,7 +11648,8 @@ function buildMergedCartItemsFromGroup(g, store) {
         price: Number(it.price) || 0,
         qty: Math.max(1, Number(it.qty) || 1),
         selections: it.selections ? { ...it.selections } : {},
-        itemNote: taggedNote.slice(0, 60)
+        itemNote: taggedNote.slice(0, 60),
+        addSource: String(it.addSource || '').trim().toLowerCase() || 'group_order'
       });
     });
   });
@@ -11145,6 +11801,9 @@ function mergeRemoteGroupRoomDoc(remote, isAuthoritativeServer = true) {
   if (nextSig !== prevSig) {
     refreshGroupOrderUiElements(false);
     refreshGroupFloatingBarSummaryOnly();
+    if (state.routeMode === 'order' && state.selectedStoreId === g.storeId && typeof renderInStoreMenuCards === 'function') {
+      renderInStoreMenuCards(true);
+    }
     if (!g.isHost && prevStatus !== 'SUBMITTED' && g.status === 'SUBMITTED') {
       showToast(t(`主揪已送出本團訂單！取餐號 #${g.submittedPickupNumber || ''}`, `Order placed! Pickup #${g.submittedPickupNumber || ''}`));
     }
@@ -11755,12 +12414,23 @@ async function setGroupMemberFriedBagPref(memberId, pref, inCartModal = false) {
   g.updatedAt = Date.now();
   persistGroupOrderState(true);
 
-  // 若正在合併結帳畫面修改，同步更新 state.cartItems 上該成員炸物的標記
+  // 若正在合併結帳畫面修改，原地更新該成員炸物項目的標籤而不洗掉主揪在結帳頁順手加購的商品
   if (inCartModal && g._isMergedCheckout) {
     const store = state.stores.find(s => s.id === g.storeId);
-    const rebuilt = buildMergedCartItemsFromGroup(g, store);
-    state.cartItems = rebuilt.mergedCart;
-    if (state.activeGroupCheckoutSnapshot) state.activeGroupCheckoutSnapshot.split = rebuilt.split;
+    const memberName = target.name || '團員';
+    const nextTag = target.friedBagPref ? `[${memberName}・${target.friedBagPref}]` : `[${memberName}]`;
+    const memberPrefixRe = new RegExp(`^\\[${memberName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?:・[^\\]]+)?\\]\\s*`);
+    state.cartItems.forEach(ci => {
+      if (!ci || !isFriedItemForStore(ci, store)) return;
+      const curNote = String(ci.itemNote || '').trim();
+      if (memberPrefixRe.test(curNote)) {
+        const rest = curNote.replace(memberPrefixRe, '').trim();
+        ci.itemNote = (rest ? `${nextTag} ${rest}` : nextTag).slice(0, 60);
+      }
+    });
+    if (state.activeGroupCheckoutSnapshot) {
+      state.activeGroupCheckoutSnapshot.split = calcGroupSplitBreakdown(g, store);
+    }
     updateCartUI();
   } else {
     renderGroupOrderModal();
@@ -11798,7 +12468,8 @@ function copyFriendItemIntoMyOrder(sourceMemberId, itemIdx) {
     price: Number(srcItem.price ?? srcItem.unitPrice) || 0,
     qty: 1,
     selections: srcItem.selections ? { ...srcItem.selections } : {},
-    itemNote: ''
+    itemNote: '',
+    addSource: 'group_plusone'
   };
   mergeOrPushCartItem(state.cartItems, clone, -1);
   state.currentCartRequestId = null;
@@ -12144,8 +12815,15 @@ function renderGroupOrderModal() {
         ? t('由主揪手動收單', 'Manual close')
         : (previewValid ? t(`預計 ${formatDeadlineFriendlyDateTime(previewTs)} 截止`, `Closes ${formatDeadlineFriendlyDateTime(previewTs)}`) : t('請選擇晚於現在的時間', 'Pick a future time'));
 
+      const lastHostTpl = getLastGroupHostTemplate();
       tabBodyHtml = `
         <div class="group-form-stack">
+          ${lastHostTpl ? `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:10px; padding:7px 10px;">
+              <span style="font-size:0.74rem; color:#475569; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">↻ ${t(`上次設定：${escapeHtml(lastHostTpl.title || lastHostTpl.hostMessage || '快速開團')}`, 'Reuse last host settings')}</span>
+              <button type="button" class="group-mini-btn" onclick="applyLastGroupHostTemplate()">${t('一鍵套用', 'Apply')}</button>
+            </div>
+          ` : ''}
           ${storePickerHtml}
           <div>
             <label class="field-label">${t('你的名字（主揪）*', 'Your Name (Host) *')}</label>
@@ -12389,7 +13067,7 @@ function renderGroupOrderModal() {
     `;
   }
 
-  // 3. 已送單慶祝卡（含每個人分帳金額與追蹤）
+  // 3. 已送單慶祝卡（含每個人分帳金額與即時取餐狀態）
   let submittedBannerHtml = '';
   if (g.status === 'SUBMITTED') {
     const mySavedRow = Array.isArray(g.submittedSplitSummary)
@@ -12397,16 +13075,26 @@ function renderGroupOrderModal() {
       : null;
     const myFallbackRow = split.rows.find(r => r.memberId === g.myMemberId);
     const myPayAmt = mySavedRow ? mySavedRow.estimatedPay : (myFallbackRow ? myFallbackRow.estimatedPay : 0);
+    const liveGroupOrd = g.submittedOrderId ? state.orders.find(o => o.orderId === g.submittedOrderId) : null;
+    if (g.submittedOrderId && !liveGroupOrd && typeof tryAutoFetchMissingOrderById === 'function') {
+      tryAutoFetchMissingOrderById(g.submittedOrderId);
+    }
+    const liveOrdStatus = liveGroupOrd ? String(liveGroupOrd.status || '') : '';
+    const liveStatusPill = liveOrdStatus
+      ? `<span style="display:inline-block; margin-top:4px; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:950; background:${liveOrdStatus === '可取餐' ? '#10B981' : (liveOrdStatus === '已完成' ? '#64748B' : '#FEF3C7')}; color:${liveOrdStatus === '可取餐' || liveOrdStatus === '已完成' ? '#FFFFFF' : '#92400E'};">${liveOrdStatus === '可取餐' ? '🔥 可取餐！快去櫃檯領' : escapeHtml(trTerm(liveOrdStatus))}</span>`
+      : '';
     submittedBannerHtml = `
       <div style="background:#ECFDF5; border:1.5px solid #10B981; border-radius:14px; padding:13px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
         <div>
           <div style="font-size:0.95rem; font-weight:950; color:#065F46;">🎉 ${t(`主揪已送出訂單！取餐號 #${escapeHtml(g.submittedPickupNumber || '--')}`, `Order placed! Pickup #${escapeHtml(g.submittedPickupNumber || '--')}`)}</div>
           ${myPayAmt > 0 ? `<div style="font-size:0.84rem; color:#047857; font-weight:900; margin-top:3px;">💰 ${t(`你的應付金額：NT$ ${myPayAmt}`, `Your share: NT$ ${myPayAmt}`)}</div>` : ''}
+          ${liveStatusPill}
         </div>
         ${g.submittedOrderId ? `<button type="button" class="group-mini-btn primary" style="background:#059669; border-color:#059669;" onclick="closeGroupOrderModal(); navigateToOrderTicket(${escapeJsAttr(g.submittedOrderId)});">${t('看取餐進度', 'Track Order')}</button>` : ''}
       </div>
     `;
   }
+  const groupPromoProgressHtml = g.status !== 'SUBMITTED' ? renderGroupPromoProgressHtml(store, split) : '';
 
   const qrSvgHtml = state.groupOrderQrOpen && typeof generateDeterministicQrSvg === 'function'
     ? `<div class="group-qr-box">
@@ -12520,6 +13208,7 @@ function renderGroupOrderModal() {
     ${submittedBannerHtml}
     ${countdownBarHtml}
     ${hostMessageHtml}
+    ${groupPromoProgressHtml}
 
     <div class="group-invite-card">
       <div class="group-invite-top">
@@ -12642,6 +13331,7 @@ async function createNewGroupOrder() {
   const pickupPlan = pDate ? { mode: 'RESERVE', date: pDate, time: pTime } : null;
 
   saveGroupNickname(nick);
+  saveLastGroupHostTemplate({ title, hostMessage, deadlineMode: dlMode, budgetPerPerson });
 
   if (state.selectedStoreId !== store.id && typeof enterStoreOrdering === 'function') {
     enterStoreOrdering(store.id);

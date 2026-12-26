@@ -8458,6 +8458,145 @@ async function fetchMerchantAiPrepForecast(storeId, forceRefresh = false) {
   }
 }
 
+function computeLocalAttributionSummary(paidOrders) {
+  const SYSTEM_GUIDED_SOURCES = new Set([
+    'popular_top', 'cart_upsell', 'checkout_impulse', 'combo_nudge',
+    'threshold_nudge', 'ai_concierge', 'quick_reorder', 'group_plusone'
+  ]);
+  const SOURCE_LABELS = {
+    menu_browse: '菜單自由瀏覽',
+    popular_top: '人氣必點 Top 4',
+    cart_upsell: '購物車 AI 推薦加點',
+    checkout_impulse: '結帳順手帶加購區',
+    combo_nudge: '組合優惠一缺一湊單',
+    threshold_nudge: '滿額進度條補差額',
+    ai_concierge: 'AI 選餐助手推薦',
+    quick_reorder: '1 秒再點一次回購',
+    group_plusone: '揪團 ＋1 跟點',
+    group_order: '揪團訂團員點餐',
+    pos_counter: '櫃檯 POS 現場點餐'
+  };
+  const sourceMap = {};
+  let paidOptionAddonRevenue = 0;
+  let totalOnlineItemRevenue = 0;
+  const ch = {
+    pos: { orders: 0, revenue: 0 },
+    onlineSingle: { orders: 0, revenue: 0 },
+    onlineGroup: { orders: 0, revenue: 0 },
+    onlineGuided: { orders: 0, revenue: 0 },
+    onlineUnguided: { orders: 0, revenue: 0 }
+  };
+
+  (Array.isArray(paidOrders) ? paidOrders : []).forEach((o, idx) => {
+    if (!o) return;
+    const amt = Math.max(0, Number(o.finalTotal) || 0);
+    const isPos = o.orderChannel === 'pos_counter' || String(o.studentId || '').includes('POS') || String(o.studentId || '').includes('櫃檯');
+    const isGroup = !isPos && (o.orderChannel === 'online_group' || Boolean(o.groupRoomCode) || String(o.customerNote || '').includes('揪團('));
+    if (isPos) { ch.pos.orders++; ch.pos.revenue += amt; }
+    else if (isGroup) { ch.onlineGroup.orders++; ch.onlineGroup.revenue += amt; }
+    else { ch.onlineSingle.orders++; ch.onlineSingle.revenue += amt; }
+
+    let hasGuidance = false;
+    let hasAddon = false;
+    (Array.isArray(o.structuredItems) ? o.structuredItems : []).forEach(it => {
+      if (!it || it.isGift) return;
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const unitP = Number(it.unitPrice !== undefined ? it.unitPrice : it.price) || 0;
+      const rev = Math.max(0, unitP * qty);
+      const rawSrc = String(it.addSource || '').trim().toLowerCase();
+      const srcKey = (rawSrc && SOURCE_LABELS[rawSrc]) ? rawSrc : (isPos ? 'pos_counter' : (isGroup ? 'group_order' : 'menu_browse'));
+      if (!sourceMap[srcKey]) {
+        sourceMap[srcKey] = { source: srcKey, label: SOURCE_LABELS[srcKey] || srcKey, qty: 0, revenue: 0, orderIds: new Set(), isSystemGuided: SYSTEM_GUIDED_SOURCES.has(srcKey) };
+      }
+      sourceMap[srcKey].qty += qty;
+      sourceMap[srcKey].revenue += rev;
+      sourceMap[srcKey].orderIds.add(o.orderId || `L_${idx}`);
+      if (!isPos) {
+        totalOnlineItemRevenue += rev;
+        const unitExtra = Math.max(0, Number(it.unitExtra !== undefined ? it.unitExtra : (unitP - (Number(it.basePrice) || unitP))) || 0);
+        if (unitExtra > 0) { paidOptionAddonRevenue += unitExtra * qty; hasAddon = true; }
+        if (SYSTEM_GUIDED_SOURCES.has(srcKey)) hasGuidance = true;
+      }
+    });
+    if (!isPos) {
+      if (hasGuidance || hasAddon) { ch.onlineGuided.orders++; ch.onlineGuided.revenue += amt; }
+      else { ch.onlineUnguided.orders++; ch.onlineUnguided.revenue += amt; }
+    }
+  });
+
+  const totalRev = Object.values(sourceMap).reduce((s, x) => s + x.revenue, 0) || 1;
+  const sources = Object.values(sourceMap)
+    .map(x => ({
+      source: x.source,
+      label: x.label,
+      qty: x.qty,
+      revenue: x.revenue,
+      orderCount: x.orderIds.size,
+      sharePct: Math.round((x.revenue / totalRev) * 1000) / 10,
+      isSystemGuided: x.isSystemGuided
+    }))
+    .sort((a, b) => b.revenue - a.revenue);
+  const systemGuidedRevenue = sources.filter(x => x.isSystemGuided).reduce((s, x) => s + x.revenue, 0);
+  const systemGuidedQty = sources.filter(x => x.isSystemGuided).reduce((s, x) => s + x.qty, 0);
+  const withAov = (c) => ({ orders: c.orders, revenue: c.revenue, aov: c.orders > 0 ? Math.round(c.revenue / c.orders) : 0 });
+  return {
+    sources,
+    systemGuidedRevenue,
+    systemGuidedQty,
+    totalOnlineItemRevenue,
+    systemGuidedShareOfOnlinePct: totalOnlineItemRevenue > 0 ? Math.round((systemGuidedRevenue / totalOnlineItemRevenue) * 1000) / 10 : 0,
+    paidOptionAddonRevenue,
+    channels: {
+      pos: withAov(ch.pos),
+      onlineSingle: withAov(ch.onlineSingle),
+      onlineGroup: withAov(ch.onlineGroup),
+      onlineGuided: withAov(ch.onlineGuided),
+      onlineUnguided: withAov(ch.onlineUnguided)
+    }
+  };
+}
+
+let __mfLastAttributionCache = null;
+
+function copyMerchantSalesProofReport(storeName, startDate, endDate) {
+  const attr = __mfLastAttributionCache;
+  if (!attr) {
+    showToast('目前尚無可匯出的歸因數據');
+    return;
+  }
+  const ch = attr.channels || {};
+  const guided = ch.onlineGuided || { orders: 0, aov: 0 };
+  const unguided = ch.onlineUnguided || { orders: 0, aov: 0 };
+  const grp = ch.onlineGroup || { orders: 0, aov: 0 };
+  const single = ch.onlineSingle || { orders: 0, aov: 0 };
+  const aovLift = (guided.aov > 0 && unguided.aov > 0) ? (guided.aov - unguided.aov) : 0;
+  const totalGrowthImpact = (attr.systemGuidedRevenue || 0) + (attr.paidOptionAddonRevenue || 0);
+  const lines = [
+    `🚀【MealFlow 實戰增收成績單】（${startDate} ~ ${endDate}）`,
+    `• 系統導購＋加料總增收：NT$ ${totalGrowthImpact.toLocaleString()}（導購 ${attr.systemGuidedQty || 0} 份 / 佔線上餐點營收 ${attr.systemGuidedShareOfOnlinePct || 0}%）`,
+    `• 客製加料加價增收：NT$ ${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`
+  ];
+  if (guided.orders > 0 && unguided.orders > 0) {
+    lines.push(`• 客單價對比：有加購／導購均消 NT$ ${guided.aov} vs 一般單 NT$ ${unguided.aov}${aovLift > 0 ? `（每單多賺 +$${aovLift}）` : ''}`);
+  }
+  if (grp.orders > 0 && single.orders > 0) {
+    lines.push(`• 揪團訂效果：揪團單均消 NT$ ${grp.aov}（${grp.orders} 團）vs 單人單均消 NT$ ${single.aov}`);
+  }
+  const topSources = (attr.sources || []).slice(0, 6);
+  if (topSources.length > 0) {
+    lines.push('— 餐點來源排行 —');
+    topSources.forEach(s => {
+      lines.push(`  ${s.isSystemGuided ? '✨' : '•'} ${s.label}：${s.qty} 份｜NT$ ${s.revenue.toLocaleString()} (${s.sharePct}%)`);
+    });
+  }
+  const text = lines.join('\n');
+  if (typeof copyTextToClipboardSafe === 'function') {
+    copyTextToClipboardSafe(text, '已複製 MealFlow 實戰增收成績單，可直接分享給合作店家！');
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => showToast('已複製 MealFlow 實戰增收成績單！'));
+  }
+}
+
 function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
   const panel = document.getElementById('storePanel-analytics');
   if (!panel) return;
@@ -9022,6 +9161,90 @@ function renderMerchantAnalyticsPanel(store, skipCloudFetch = false) {
               ` : ''}
             ` : `
               <div class="ai-prep-empty">${t('點擊右上角「重新預測」載入明日備料建議', 'Tap Refresh Forecast to load tomorrow prep forecast')}</div>
+            `}
+          </div>
+        `;
+      })()}
+
+      ${(function () {
+        const attr = (cloudA && cloudA.attributionSummary)
+          ? cloudA.attributionSummary
+          : computeLocalAttributionSummary(paidPeriodOrders);
+        __mfLastAttributionCache = attr;
+        const ch = attr.channels || {};
+        const guided = ch.onlineGuided || { orders: 0, revenue: 0, aov: 0 };
+        const unguided = ch.onlineUnguided || { orders: 0, revenue: 0, aov: 0 };
+        const grp = ch.onlineGroup || { orders: 0, revenue: 0, aov: 0 };
+        const single = ch.onlineSingle || { orders: 0, revenue: 0, aov: 0 };
+        const aovDiff = (guided.orders > 0 && unguided.orders > 0) ? (guided.aov - unguided.aov) : 0;
+        const aovLiftPct = (unguided.aov > 0 && aovDiff > 0) ? Math.round((aovDiff / unguided.aov) * 100) : 0;
+        const totalImpactRev = (Number(attr.systemGuidedRevenue) || 0) + (Number(attr.paidOptionAddonRevenue) || 0);
+        const srcList = Array.isArray(attr.sources) ? attr.sources : [];
+        const srcColors = {
+          checkout_impulse: '#EA580C',
+          cart_upsell: '#F97316',
+          combo_nudge: '#059669',
+          threshold_nudge: '#10B981',
+          popular_top: '#D97706',
+          ai_concierge: '#6366F1',
+          quick_reorder: '#0EA5E9',
+          group_plusone: '#EC4899',
+          group_order: '#8B5CF6',
+          menu_browse: '#64748B',
+          pos_counter: '#334155'
+        };
+        return `
+          <div class="chart-card attribution-roi-card" style="margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+              <div>
+                <span style="font-weight:950; font-size:0.98rem; color:#0F172A;">🚀 ${t('系統增收戰報 & 餐點來源歸因（Sales Proof）', 'Revenue Attribution & System ROI Proof')}</span>
+                <div style="font-size:0.74rem; color:#64748B; font-weight:750; margin-top:2px;">${t('即時追蹤每一份餐點來自菜單自選、人氣必點、結帳順手帶、組合湊單、AI 推薦還是揪團 ＋1', 'Tracks exact dish source across menu browse, Top 4, checkout impulse, combos, AI & group +1')}</div>
+              </div>
+              <button type="button" class="btn-tip-action" style="padding:6px 12px; font-size:0.76rem; background:#0F172A;" onclick="copyMerchantSalesProofReport(${escapeJsAttr(store.name)}, ${escapeJsAttr(startDate)}, ${escapeJsAttr(endDate)})">📋 ${t('複製店家推廣戰報', 'Copy Sales Proof')}</button>
+            </div>
+
+            <div class="attribution-kpi-strip">
+              <div class="attribution-kpi-box accent">
+                <div class="attribution-kpi-lbl">${t('系統主動導購＋加料增收', 'System-Driven + Add-on Revenue')}</div>
+                <div class="attribution-kpi-val">NT$ ${totalImpactRev.toLocaleString()}</div>
+                <div class="attribution-kpi-sub">${t(`導購 $${(attr.systemGuidedRevenue || 0).toLocaleString()} (${attr.systemGuidedShareOfOnlinePct || 0}%) · 加料 $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`, `Guided $${(attr.systemGuidedRevenue || 0).toLocaleString()} · Add-on $${(attr.paidOptionAddonRevenue || 0).toLocaleString()}`)}</div>
+              </div>
+              <div class="attribution-kpi-box">
+                <div class="attribution-kpi-lbl">${t('加購／導購單 vs 一般單均消', 'Guided vs Unguided AOV')}</div>
+                <div class="attribution-kpi-val" style="color:#059669;">${guided.orders > 0 ? `NT$ ${guided.aov}` : '—'}${aovDiff > 0 ? ` <small style="font-size:0.76rem; color:#059669;">(+$${aovDiff} / +${aovLiftPct}%)</small>` : ''}</div>
+                <div class="attribution-kpi-sub">${t(`有加購 ${guided.orders} 單 · 一般線上 ${unguided.orders} 單 (均 $${unguided.aov})`, `Guided ${guided.orders} · Plain ${unguided.orders} (avg $${unguided.aov})`)}</div>
+              </div>
+              <div class="attribution-kpi-box">
+                <div class="attribution-kpi-lbl">${t('揪團單 vs 單人單均消', 'Group vs Single Online AOV')}</div>
+                <div class="attribution-kpi-val" style="color:#7C3AED;">${grp.orders > 0 ? `NT$ ${grp.aov}` : '—'}</div>
+                <div class="attribution-kpi-sub">${t(`揪團 ${grp.orders} 團 · 單人線上 ${single.orders} 單 (均 $${single.aov})`, `Group ${grp.orders} · Single ${single.orders} (avg $${single.aov})`)}</div>
+              </div>
+            </div>
+
+            ${srcList.length === 0 ? `
+              <div style="font-size:0.8rem; color:var(--text-muted); padding:10px 0;">${t('此區間尚無已付款訂單來源紀錄，下筆線上點餐起將自動記錄每份餐點來源！', 'No paid attribution records in this period yet.')}</div>
+            ` : `
+              <div style="display:flex; flex-direction:column; gap:7px; margin-top:10px;">
+                ${srcList.map(s => {
+                  const clr = srcColors[s.source] || '#475569';
+                  return `
+                    <div>
+                      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.79rem; font-weight:850; margin-bottom:3px;">
+                        <span style="display:inline-flex; align-items:center; gap:6px;">
+                          <span style="width:9px; height:9px; border-radius:3px; background:${clr}; flex-shrink:0;"></span>
+                          <span>${escapeHtml(s.label)}</span>
+                          ${s.isSystemGuided ? `<span style="font-size:0.66rem; font-weight:900; background:#FFF7ED; color:#C2410C; border:1px solid #FED7AA; padding:1px 6px; border-radius:999px;">系統導購</span>` : ''}
+                          <span style="font-size:0.72rem; color:#64748B; font-weight:700;">(${s.qty}${pcsUnit} · ${s.orderCount}單)</span>
+                        </span>
+                        <span style="color:#0F172A; white-space:nowrap;">NT$ ${Number(s.revenue || 0).toLocaleString()} (${s.sharePct}%)</span>
+                      </div>
+                      <div style="height:7px; background:#F1F5F9; border-radius:999px; overflow:hidden;">
+                        <div style="height:100%; width:${Math.min(100, Math.max(2, Number(s.sharePct) || 0))}%; background:${clr}; border-radius:999px;"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
             `}
           </div>
         `;
@@ -9844,6 +10067,24 @@ function renderMerchantSettingsPanel(store) {
 
         <div class="settings-section-card">
           <div class="settings-section-head">
+            <h3 class="settings-section-title">🏪 ${t('結帳順手加購區（超商櫃檯推薦品）', 'Checkout Impulse Add-on Rack')}</h3>
+            <span style="font-size:0.74rem; color:var(--text-secondary); font-weight:750;">${t('最多勾選 6 項；未勾選時系統自動挑 $55 以下人氣飲料／點心', 'Pick up to 6 items; auto-selects popular ≤$55 snacks/drinks if empty')}</span>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+            ${menus.filter(m => !m.soldOut).slice(0, 40).map(m => {
+              const pinned = Array.isArray(store.checkoutImpulseMenuIds) && store.checkoutImpulseMenuIds.includes(String(m.id));
+              return `
+                <button type="button" onclick="toggleStoreCheckoutImpulseItem(${escapeJsAttr(m.id)})"
+                  style="padding:5px 11px; border-radius:999px; font-size:0.77rem; font-weight:850; cursor:pointer; border:1.5px solid ${pinned ? '#EA580C' : '#CBD5E1'}; background:${pinned ? '#FFF7ED' : '#FFFFFF'}; color:${pinned ? '#C2410C' : '#475569'};">
+                  ${pinned ? '✓ ' : '＋ '}<span data-dish-name="1">${escapeHtml(trDishName(m))}</span> ($${m.price})
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="settings-section-card">
+          <div class="settings-section-head">
             <h3 class="settings-section-title">${t('滿額／離峰活動', 'Storewide & Off-Peak Promos', '金額・オフピーク割引', '금액 및 비혼잡 할인')}</h3>
           </div>
 
@@ -10468,6 +10709,7 @@ async function saveStoreProfileConfig() {
               giftMenuItemId: store.giftMenuItemId,
               coupons: Array.isArray(store.coupons) ? store.coupons : [],
               comboDiscounts: Array.isArray(store.comboDiscounts) ? store.comboDiscounts : [],
+              checkoutImpulseMenuIds: Array.isArray(store.checkoutImpulseMenuIds) ? store.checkoutImpulseMenuIds : [],
               morningSoldOutPolicy: store.morningSoldOutPolicy,
               enableOnlineLinePay: store.enableOnlineLinePay,
               allowDineInPostPay: store.allowDineInPostPay,
@@ -12464,6 +12706,7 @@ async function saveMerchantConfig() {
           giftMenuItemId: store.giftMenuItemId,
           coupons: Array.isArray(store.coupons) ? store.coupons : [],
           comboDiscounts: Array.isArray(store.comboDiscounts) ? store.comboDiscounts : [],
+          checkoutImpulseMenuIds: Array.isArray(store.checkoutImpulseMenuIds) ? store.checkoutImpulseMenuIds : [],
           morningSoldOutPolicy: store.morningSoldOutPolicy,
           enableOnlineLinePay: store.enableOnlineLinePay,
           allowDineInPostPay: store.allowDineInPostPay,
@@ -12481,6 +12724,27 @@ async function saveMerchantConfig() {
     }
     renderMerchantView();
   }, t('儲存設定中...', 'Saving Settings...'));
+}
+
+function toggleStoreCheckoutImpulseItem(menuId) {
+  const store = state.stores.find(s => s.id === state.merchantStoreId);
+  if (!store) return;
+  const cleanId = String(menuId || '').trim();
+  if (!cleanId) return;
+  if (!Array.isArray(store.checkoutImpulseMenuIds)) store.checkoutImpulseMenuIds = [];
+  const idx = store.checkoutImpulseMenuIds.indexOf(cleanId);
+  if (idx >= 0) {
+    store.checkoutImpulseMenuIds.splice(idx, 1);
+  } else {
+    if (store.checkoutImpulseMenuIds.length >= 6) {
+      showToast(t('結帳順手加購區最多指定 6 項品項', 'Up to 6 impulse items allowed'));
+      return;
+    }
+    store.checkoutImpulseMenuIds.push(cleanId);
+  }
+  saveLocalStores(state.stores);
+  renderMerchantSettingsPanel(store);
+  showToast(t('已更新順手加購清單，記得點擊底部「儲存設定」同步雲端', 'Updated! Tap Save Settings to sync to cloud.'));
 }
 
 // A7：儲存學生端餐廳顯示控制（勾選哪些餐廳開放於學生端）
