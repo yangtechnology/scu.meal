@@ -1093,6 +1093,14 @@ function saveLineLogs(logs) {
   } catch (e) {}
 }
 
+function stripStaleGroupTagsFromNote(rawNote) {
+  return String(rawNote || '')
+    .replace(/(?:^|[\s｜|]+)揪團\(\s*\d*\s*人?\s*[:：]?\s*[^)]*\)/g, ' ')
+    .replace(/^[\s｜|]+|[\s｜|]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function loadStudentCartDraft() {
   try {
     const raw = localStorage.getItem('mealflow_cart_draft_v14');
@@ -1102,6 +1110,12 @@ function loadStudentCartDraft() {
         const todayStr = getTodayDateStr();
         if (!parsed.checkoutReserveDate || normalizeDateStr(parsed.checkoutReserveDate) < todayStr) {
           parsed.checkoutReserveDate = todayStr;
+        }
+        const origNote = String(parsed.checkoutNote || '');
+        const cleanedNote = stripStaleGroupTagsFromNote(origNote);
+        if (cleanedNote !== origNote) {
+          parsed.checkoutNote = cleanedNote;
+          try { localStorage.setItem('mealflow_cart_draft_v14', JSON.stringify(parsed)); } catch (e) {}
         }
         return parsed;
       }
@@ -1138,7 +1152,7 @@ function saveStudentCartDraft() {
       checkoutReserveDate: cleanResDate,
       checkoutReserveTime: state.checkoutReserveTime || '12:15',
       checkoutPayMethod: state.checkoutPayMethod || 'LINE Pay',
-      checkoutNote: state.checkoutNote || '',
+      checkoutNote: stripStaleGroupTagsFromNote(state.checkoutNote || ''),
       checkoutTaxId: state.checkoutTaxId || '',
       savedAt: Date.now()
     };
@@ -5302,6 +5316,9 @@ function applyCloudBundle(data, fromBroadcast = false, forceApply = false) {
     const newOrdersList = Array.from(mergedMap.values());
     state.orders = newOrdersList;
     saveCachedOrders(state.orders);
+    if (typeof reconcilePendingLinePayCartCleanup === 'function') {
+      reconcilePendingLinePayCartCleanup(newOrdersList);
+    }
 
     if (state.xpMode || state.xp2Mode) {
       newOrdersList.forEach(ord => state.knownStoreOrderIds.add(ord.orderId));
@@ -6663,6 +6680,47 @@ async function checkLinePayCallbackOnLoad() {
   }
 }
 
+function reconcilePendingLinePayCartCleanup(ordersList) {
+  try {
+    const rawSaved = localStorage.getItem(PENDING_LINEPAY_STORAGE_KEY);
+    if (!rawSaved) return;
+    const pack = JSON.parse(rawSaved);
+    if (!pack || !pack.orderId) return;
+    const ageMs = Date.now() - (Number(pack.createdAtTs) || 0);
+    // 超過 25 分鐘未結清的待付款暫存直接清理，避免卡住 Safari
+    if (ageMs > 25 * 60 * 1000) {
+      localStorage.removeItem(PENDING_LINEPAY_STORAGE_KEY);
+      return;
+    }
+    const list = Array.isArray(ordersList) ? ordersList : state.orders;
+    const matched = (list || []).find(o => o && String(o.orderId) === String(pack.orderId));
+    if (matched && (matched.paymentStatus === '已付款' || String(matched.status || '') !== '待付款 (LINE Pay 授權中)')) {
+      localStorage.removeItem(PENDING_LINEPAY_STORAGE_KEY);
+      const targetStoreId = pack.storeId || matched.storeId || '';
+      if (targetStoreId && state.cartByStoreMap && state.cartByStoreMap[targetStoreId]) {
+        delete state.cartByStoreMap[targetStoreId];
+      }
+      if (!targetStoreId || state.selectedStoreId === targetStoreId) {
+        state.cartItems = [];
+        state.currentCartRequestId = null;
+        state.checkoutFriedBagPref = '';
+        state.checkoutCouponCode = '';
+        state.checkoutNote = '';
+        state.checkoutNeedCutlery = false;
+        state.cartStep = 1;
+        state.cartOpenNoteIdx = -1;
+        state.cartShowExtras = false;
+      }
+      if (typeof finalizeGroupOrderAfterCheckout === 'function') {
+        finalizeGroupOrderAfterCheckout(matched);
+      }
+      saveStudentCartDraft();
+      if (typeof updateCartUI === 'function') updateCartUI();
+      if (typeof refreshGroupOrderUiElements === 'function') refreshGroupOrderUiElements(true);
+    }
+  } catch (e) {}
+}
+
 window.addEventListener('pageshow', (evt) => {
   if (evt && evt.persisted) {
     state.isStudentSubmittingOrder = false;
@@ -6673,6 +6731,11 @@ window.addEventListener('pageshow', (evt) => {
       cancelOnlinePaymentModal();
     }
   }
+  try {
+    if (localStorage.getItem(PENDING_LINEPAY_STORAGE_KEY) && typeof syncCloud === 'function') {
+      syncCloud(false);
+    }
+  } catch (e) {}
 });
 
 function cancelOnlinePaymentModal() {
@@ -7723,6 +7786,12 @@ function getItemSignature(itemObj) {
   return `${itemObj.id}__${selPart}__${notePart}`;
 }
 
+function isGuidedAddSource(src) {
+  const s = String(src || '').trim().toLowerCase();
+  return s === 'popular_top' || s === 'cart_upsell' || s === 'checkout_impulse' || s === 'combo_nudge'
+    || s === 'threshold_nudge' || s === 'ai_concierge' || s === 'quick_reorder' || s === 'group_plusone';
+}
+
 function mergeOrPushCartItem(targetCart, newItemObj, editingIndex = -1) {
   const newSig = getItemSignature(newItemObj);
 
@@ -7730,6 +7799,9 @@ function mergeOrPushCartItem(targetCart, newItemObj, editingIndex = -1) {
     const duplicateIdx = targetCart.findIndex((it, idx) => idx !== editingIndex && getItemSignature(it) === newSig);
     if (duplicateIdx > -1) {
       targetCart[duplicateIdx].qty = (targetCart[duplicateIdx].qty || 1) + (newItemObj.qty || 1);
+      if (isGuidedAddSource(newItemObj.addSource) && !isGuidedAddSource(targetCart[duplicateIdx].addSource)) {
+        targetCart[duplicateIdx].addSource = newItemObj.addSource;
+      }
       targetCart.splice(editingIndex, 1);
     } else {
       targetCart[editingIndex] = newItemObj;
@@ -7740,6 +7812,9 @@ function mergeOrPushCartItem(targetCart, newItemObj, editingIndex = -1) {
   const existingIdx = targetCart.findIndex(it => getItemSignature(it) === newSig);
   if (existingIdx > -1) {
     targetCart[existingIdx].qty = (targetCart[existingIdx].qty || 1) + (newItemObj.qty || 1);
+    if (isGuidedAddSource(newItemObj.addSource) && !isGuidedAddSource(targetCart[existingIdx].addSource)) {
+      targetCart[existingIdx].addSource = newItemObj.addSource;
+    }
   } else {
     targetCart.push(newItemObj);
   }
@@ -8048,6 +8123,7 @@ function closeOptionsModal() {
   document.getElementById('optionsModal').classList.remove('open');
   state.configuringItem = null;
   state.editingCartIndex = -1;
+  state.pendingAddSource = '';
 }
 
 function checkModalSelections() {
@@ -10138,12 +10214,23 @@ async function submitStudentCartOrder() {
     const effectiveDineType = hasNoodleInCart ? (state.checkoutDineType || '內用自取') : '內用自取';
     const takeoutFee = (subtotal > 0 && hasNoodleInCart && effectiveDineType === '外帶自取') ? 1 : 0;
     const isMergedGroupOrderSubmit = Boolean(state.groupOrder && state.groupOrder._isMergedCheckout);
+    const activeGroupSnap = (isMergedGroupOrderSubmit && state.groupOrder) ? state.groupOrder : null;
+    const activeGroupStats = activeGroupSnap && typeof getGroupOrderSummaryStats === 'function'
+      ? getGroupOrderSummaryStats(activeGroupSnap)
+      : null;
+    const cleanUserNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
     const groupFriedSummaryNote = (isMergedGroupOrderSubmit && typeof buildGroupPerMemberFriedNoteSummary === 'function')
       ? buildGroupPerMemberFriedNoteSummary(store)
       : '';
+    const liveGroupTag = (activeGroupSnap && activeGroupSnap.roomCode)
+      ? `揪團(${Math.max(1, (activeGroupStats && activeGroupStats.orderedMemberCount) || 1)}人:${activeGroupSnap.roomCode})`
+      : '';
     const finalCustomerNote = isMergedGroupOrderSubmit
-      ? [String(state.checkoutNote || '').trim(), groupFriedSummaryNote].filter(Boolean).join('｜').slice(0, 140)
-      : mergeFriedBagPrefIntoNote(state.checkoutNote, friedCountInCart > 1 ? state.checkoutFriedBagPref : '');
+      ? [
+          [liveGroupTag, cleanUserNote].filter(Boolean).join(' '),
+          groupFriedSummaryNote
+        ].filter(Boolean).join('｜').slice(0, 140)
+      : mergeFriedBagPrefIntoNote(cleanUserNote, friedCountInCart > 1 ? state.checkoutFriedBagPref : '');
     const evalPromo = evaluateStudentPromoAndCoupon(store, state.cartItems, subtotal, isReserve, state.checkoutReserveTime);
     const discount = Math.min(subtotal, evalPromo.promoDiscount + (evalPromo.comboDiscount || 0) + evalPromo.couponDiscount);
     const finalTotal = Math.max(0, subtotal + cutleryFee + takeoutFee - discount);
@@ -10161,11 +10248,6 @@ async function submitStudentCartOrder() {
       addSource: i.addSource || (isMergedGroupOrderSubmit ? 'group_order' : 'menu_browse'),
       snapshotAtTs: Date.now()
     }));
-
-    const activeGroupSnap = (isMergedGroupOrderSubmit && state.groupOrder) ? state.groupOrder : null;
-    const activeGroupStats = activeGroupSnap && typeof getGroupOrderSummaryStats === 'function'
-      ? getGroupOrderSummaryStats(activeGroupSnap)
-      : null;
 
     const orderDraft = {
       orderId: generateOrderToken(),
@@ -12361,6 +12443,8 @@ function mergeRemoteGroupRoomDoc(remote, isAuthoritativeServer = true) {
     if (isAuthoritativeServer && !g.isHost && !hasUnsyncedLocalEdit && !remote.members[g.myMemberId] && g.status !== 'SUBMITTED') {
       stopGroupOrderSync();
       state.groupOrder = null;
+      state.activeGroupCheckoutSnapshot = null;
+      state.checkoutNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
       try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
       closeGroupOrderModal();
       refreshGroupOrderUiElements(true);
@@ -12593,6 +12677,8 @@ function startGroupOrderSync(roomCode) {
         if (!g.isHost && g.status !== 'SUBMITTED') {
           stopGroupOrderSync();
           state.groupOrder = null;
+          state.activeGroupCheckoutSnapshot = null;
+          state.checkoutNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
           try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
           closeGroupOrderModal();
           refreshGroupOrderUiElements(true);
@@ -13881,6 +13967,8 @@ function renderGroupOrderModal() {
 function finishSubmittedGroupOrder() {
   stopGroupOrderSync();
   state.groupOrder = null;
+  state.activeGroupCheckoutSnapshot = null;
+  state.checkoutNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
   try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
   closeGroupOrderModal();
   refreshGroupOrderUiElements(true);
@@ -14572,10 +14660,8 @@ function checkoutMergedGroupOrder() {
 
   const missingFriedMembers = split.rows.filter(r => r.friedStats && r.friedStats.needsBagChoice && !r.friedBagPref);
 
-  if (!String(state.checkoutNote || '').includes(g.roomCode)) {
-    const groupNoteTag = `揪團(${split.orderedMemberCount}人:${g.roomCode})`;
-    state.checkoutNote = state.checkoutNote ? `${groupNoteTag} ${state.checkoutNote}`.slice(0, 80) : groupNoteTag;
-  }
+  // 不再把「揪團(X人:MFG-XXXX)」寫進使用者可編輯備註 state.checkoutNote，改於送單瞬間動態附加，徹底杜絕退團／解散後殘留舊團號！
+  state.checkoutNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
   state.cartStep = 1;
   closeGroupOrderModal();
   updateCartUI();
@@ -14702,12 +14788,15 @@ async function leaveOrDissolveGroupOrder() {
   state.groupOrder = null;
   state.activeGroupCheckoutSnapshot = null;
   state.groupOrderQrOpen = false;
+  state.checkoutNote = stripStaleGroupTagsFromNote(state.checkoutNote || '');
+  state.checkoutFriedBagPref = '';
   __mfGroupEditingSettings = false;
   try { localStorage.removeItem(GROUP_ORDER_ACTIVE_KEY); } catch (e) {}
   if (myOwnItems) {
     state.cartItems = myOwnItems;
-    updateCartUI();
   }
+  saveStudentCartDraft();
+  updateCartUI();
   closeGroupOrderModal();
   refreshGroupOrderUiElements(true);
   showToast(g.isHost ? t('已解散揪團', 'Group dissolved') : t('已離開揪團', 'Left group'));

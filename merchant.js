@@ -8506,7 +8506,7 @@ function computeLocalAttributionSummary(paidOrders) {
     if (!o) return;
     const amt = Math.max(0, Number(o.finalTotal) || 0);
     const isPos = o.orderChannel === 'pos_counter' || String(o.studentId || '').includes('POS') || String(o.studentId || '').includes('櫃檯');
-    const isGroup = !isPos && (o.orderChannel === 'online_group' || Boolean(o.groupRoomCode) || String(o.customerNote || '').includes('揪團('));
+    const isGroup = !isPos && (o.orderChannel === 'online_group' || Boolean(o.groupRoomCode) || (!o.orderChannel && String(o.customerNote || '').includes('揪團(')));
     if (isPos) { ch.pos.orders++; ch.pos.revenue += amt; }
     else if (isGroup) { ch.onlineGroup.orders++; ch.onlineGroup.revenue += amt; }
     else { ch.onlineSingle.orders++; ch.onlineSingle.revenue += amt; }
